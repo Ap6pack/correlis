@@ -188,7 +188,19 @@ correlis-admin operator-auth-events list --operator-id ada
 Grants record who made them (`--granted-by`, defaulting to `correlis-admin:<os-user>`).
 Operator credentials always expire: 30 days by default, and `--expires-at` may be at most 90
 days ahead. The issuance command displays the complete token exactly once. Disabling an operator
-invalidates all of its credentials. No HTTP route accepts operator tokens yet.
+invalidates all of its credentials.
+
+An operator can check its identity and tenant grants over HTTP:
+
+```bash
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" http://localhost:8080/api/v1/operators/me
+```
+
+Tenant-scoped operator routes live under `/api/v1/tenants/{tenant_id}/` and require a minimum
+role for that tenant. A missing grant and an insufficient role both return the same `404` as a
+missing resource, so tenant IDs cannot be probed; the audit log records the real reason.
+Collector tokens are rejected on operator routes, and operator tokens on collector routes.
+Tenant-scoped Attack Scene routes are not available yet.
 
 ## Authenticated observation ingestion
 

@@ -181,7 +181,7 @@ Append-only operational authentication audit records for successful and rejected
 ## Operator identity tables
 
 Migration `0012_operator_identity` adds operator identity storage. Operators are a separate
-principal type from collectors. `correlis-admin` manages these tables; no HTTP route uses them yet.
+principal type from collectors. `correlis-admin` manages these tables, and the API authenticates operators against them.
 
 ### `operators`
 
