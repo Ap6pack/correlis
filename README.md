@@ -44,8 +44,8 @@ Not yet built:
   HTTP by granted operators.
 - Pruning disputed edges from correlation or Attack Scene membership; rejected and
   suppressed edges are reported on scenes but still participate.
-- Worker deployment packaging (a container or service unit); `correlis-admin worker run`
-  runs the projector chain continuously but is started by the operator.
+- Production deployment guidance (TLS termination, secrets management, backups); the
+  container image and Compose stack target local and evaluation use.
 - Entity resolution and merging.
 - A user interface.
 
@@ -82,6 +82,25 @@ With PostgreSQL running and migrated (`make local-setup`, `make local-db`; see
 [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md)), `make demo` runs the full pipeline: it ingests
 the reference scenario through the collector API, runs the projector worker, and prints the
 persistent Attack Scene together with an analyst token for exploring the operator API.
+
+### Run everything in containers
+
+The `Dockerfile` builds one image with the API, `correlis-admin`, the projector worker,
+migrations, and the reference scenarios. It runs as an unprivileged user. Compose runs the
+application services under the `app` profile, so `make db-up` still starts PostgreSQL alone:
+
+```bash
+make local-setup        # creates .env with a generated credential pepper
+make app-up             # builds correlis:local, migrates, starts api and worker
+make demo               # ingest the reference scenario and print the Attack Scene
+make app-down
+```
+
+`app-up` runs `migrate` (`alembic upgrade head`) to completion before starting `api` on port 8080
+and `worker`, which runs `correlis-admin worker run --attack-scene-version 1
+--wait-for-configuration`. The worker waits until that Attack Scene projection is registered,
+then keeps the projections current; it stops cleanly on `docker compose stop`. Settings come
+from `.env`; Compose overrides the database URL to reach its `postgres` service.
 
 ## Repository layout
 

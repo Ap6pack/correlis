@@ -87,3 +87,23 @@ def test_demo_main_requires_configuration(monkeypatch, capsys):
     monkeypatch.delenv("CORRELIS_CREDENTIAL_PEPPER", raising=False)
     assert demo.main() == 2
     assert "CORRELIS_DATABASE_URL" in capsys.readouterr().err
+
+
+def test_demo_tolerates_a_concurrently_running_worker(setup, monkeypatch):
+    from correlis_store import ProjectorBusy
+    from correlis_store import projection_worker as worker_module
+
+    demo, transport, sf, _ = setup
+    real = worker_module.ProjectionRunner.run_batch
+    calls = {"n": 0}
+
+    def sometimes_busy(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise ProjectorBusy("held by another worker")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(worker_module.ProjectionRunner, "run_batch", sometimes_busy)
+    result = demo.run_demo(transport, sf, pepper=PEPPER, log=lambda _: None)
+    assert calls["n"] > 3
+    assert result.scene["state"] == "confirmed"

@@ -144,14 +144,25 @@ def _operator_token(session_factory, pepper: str):
     return issued.token, issued.credential.expires_at
 
 
-def _run_worker(session_factory, max_cycles: int = 50) -> None:
+def _run_worker(session_factory, max_cycles: int = 200, pause: float = 0.1) -> None:
+    """Bring projections current, cooperating with any worker that is already running.
+
+    ``busy`` (another runner holds the projector) and ``waiting`` (an upstream
+    projector is still catching up) are transient. Halted states stop the demo.
+    """
+
+    import time
+
     from correlis_store import ProjectionWorker, StepStatus
 
+    transient = {StepStatus.BUSY, StepStatus.WAITING, StepStatus.SKIPPED}
     worker = ProjectionWorker.for_attack_scene_versions(session_factory, [VERSION], idle_seconds=0)
     for _ in range(max_cycles):
         cycle = worker.run_cycle()
         halted = [
-            s for s in cycle.steps if s.status not in (StepStatus.ADVANCED, StepStatus.CAUGHT_UP)
+            s
+            for s in cycle.steps
+            if s.status not in transient | {StepStatus.ADVANCED, StepStatus.CAUGHT_UP}
         ]
         if halted:
             step = halted[0]
@@ -159,8 +170,10 @@ def _run_worker(session_factory, max_cycles: int = 50) -> None:
                 f"projector {step.identity.name}/{step.identity.version} is {step.status}: "
                 f"{step.detail or 'see correlis-admin projection-failures list'}"
             )
-        if cycle.idle:
+        if all(s.status == StepStatus.CAUGHT_UP for s in cycle.steps) and cycle.idle:
             return
+        if not cycle.processed:
+            time.sleep(pause)
     raise DemoError("projections did not converge")
 
 

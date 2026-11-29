@@ -272,3 +272,37 @@ def test_worker_logs_progress_and_halts_once(sf, caplog):
         worker.run_cycle()
     paused = [r for r in caplog.records if "status=paused" in r.getMessage()]
     assert len(paused) == 1, "state changes are logged once, not every cycle"
+
+
+def test_worker_cli_waits_for_configuration(sf, capsys):
+    from correlis_store import AttackSceneProjectionRepository
+
+    def register_later():
+        threading.Event().wait(0.3)
+        AttackSceneProjectionRepository(sf).register_projection(
+            projection_version="2",
+            entity_projection_version="1",
+            relationship_projection_version="1",
+            correlation_projection_version="1",
+        )
+
+    registrar = threading.Thread(target=register_later)
+    registrar.start()
+    code = admin.main(
+        [
+            "worker",
+            "run",
+            "--attack-scene-version",
+            "2",
+            "--wait-for-configuration",
+            "--idle-seconds",
+            "0.05",
+            "--max-cycles",
+            "2",
+        ]
+    )
+    registrar.join()
+    assert code == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out.strip().splitlines()[-1]) == {"cycles": 2, "stopped": False}
+    assert _scenes(sf, "2")[0].state == IncidentState.CONFIRMED

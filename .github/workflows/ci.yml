@@ -100,3 +100,21 @@ jobs:
           path: /tmp/correlis-lint.log
           if-no-files-found: error
           retention-days: 7
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose configuration
+        run: docker compose --profile app config --quiet
+      - name: Build image
+        run: docker build -t correlis:ci .
+      - name: Smoke-test image entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker run --rm correlis:ci id -u)" = "10001"
+          docker run --rm correlis:ci correlis-admin --help > /dev/null
+          docker run --rm correlis:ci correlis-admin worker run --help > /dev/null
+          docker run --rm correlis:ci alembic --help > /dev/null
+          docker run --rm correlis:ci python -c "import correlis_api.app"
