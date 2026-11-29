@@ -18,6 +18,9 @@ from .core import CORE_ONTOLOGY
 from .errors import OntologyValidationError
 from .registry import OntologyRegistry
 
+ANALYST_ACTION_SOURCE = "correlis.action"
+"""Observation source reserved for actions recorded by Correlis itself."""
+
 
 def operational_action_to_observation(
     action: OperationalAction,
@@ -67,7 +70,7 @@ def operational_action_to_observation(
         tenant_id=action.tenant_id,
         event_time=action.occurred_at,
         ingest_time=ingest_time or utc_now(),
-        source="correlis.action",
+        source=ANALYST_ACTION_SOURCE,
         sensor_id=f"{action.actor.kind.value}:{action.actor.id}",
         event_class=EventClass.ANALYST_ACTION,
         activity=action.type.value,

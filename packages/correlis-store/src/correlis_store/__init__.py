@@ -203,6 +203,21 @@ from .relationships import (
     RelationshipObservationLineage,
 )
 from .repository import ObservationRepository, WriteDisposition
+from .scene_actions import (
+    SCENE_ACTION_TYPES,
+    SCENE_STATE_RULES,
+    AttackSceneActionRecorder,
+    RecordedSceneAction,
+    SceneActionError,
+    SceneActionEvidenceNotFound,
+    SceneActionNotAllowed,
+    SceneActionNotApplicable,
+    SceneNotFound,
+    SceneStateRule,
+    operator_actor_id,
+    scene_action_from_observation,
+    scene_state_after,
+)
 
 __all__ = [
     "ATTACK_SCENE_PROJECTOR_NAME",
@@ -302,6 +317,19 @@ __all__ = [
     "ImmutableRecordConflict",
     "InvalidCredentialExpiration",
     "IssuedCollectorCredential",
+    "SCENE_ACTION_TYPES",
+    "SCENE_STATE_RULES",
+    "AttackSceneActionRecorder",
+    "RecordedSceneAction",
+    "SceneActionError",
+    "SceneActionEvidenceNotFound",
+    "SceneActionNotAllowed",
+    "SceneActionNotApplicable",
+    "SceneNotFound",
+    "SceneStateRule",
+    "operator_actor_id",
+    "scene_action_from_observation",
+    "scene_state_after",
     "OperatorAuthenticator",
     "is_operator_principal_active",
     "InvalidOperatorCredentialExpiration",

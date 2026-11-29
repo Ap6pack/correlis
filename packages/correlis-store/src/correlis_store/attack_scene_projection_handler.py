@@ -18,6 +18,7 @@ from .models import (
 )
 from .observation_sequence import SequencedObservation
 from .projections import ProjectionInvariantError, ProjectorIdentity
+from .scene_actions import scene_action_from_observation, scene_state_after
 
 
 class AttackSceneProjectionInvariantError(ProjectionInvariantError):
@@ -97,6 +98,53 @@ class AttackSceneProjectionHandler:
 
         for plan in plans:
             self._persist_plan(session, plan, write_time)
+        session.flush()
+        self._apply_analyst_action(session, item, write_time)
+
+    def _apply_analyst_action(
+        self, session: Session, item: SequencedObservation, write_time: Callable[[], datetime]
+    ) -> None:
+        """Apply a state-changing analyst action recorded by Correlis to its scene.
+
+        Actions that target an unknown scene, or that are not valid for the scene's
+        current state, change nothing: the action observation remains the
+        immutable record, and the projector never fails on analyst input.
+        """
+
+        parsed = scene_action_from_observation(item.observation)
+        if parsed is None:
+            return
+        action_type, scene_id = parsed
+        key = {
+            "projection_version": self._config.identity.version,
+            "tenant_id": item.observation.tenant_id,
+            "scene_id": scene_id,
+        }
+        scene = session.get(AttackSceneRecord, key)
+        if scene is None:
+            return
+        rule = scene_state_after(IncidentState(scene.state), action_type)
+        if rule is None:
+            return
+        transition_key = {
+            **key,
+            "ingest_sequence": item.ingest_sequence,
+            "trigger_observation_id": item.observation.id,
+        }
+        if session.get(AttackSceneStateTransitionRecord, transition_key) is not None:
+            return
+        now = write_time()
+        session.add(
+            AttackSceneStateTransitionRecord(
+                **transition_key,
+                from_state=scene.state,
+                to_state=str(rule.to_state),
+                reason_code=rule.reason_code,
+                created_at=now,
+            )
+        )
+        scene.state = str(rule.to_state)
+        scene.updated_at = now
         session.flush()
 
     def _persist_plan(

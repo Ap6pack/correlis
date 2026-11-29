@@ -27,6 +27,7 @@ class OperationalActionType(StrEnum):
     EXPORT_EVIDENCE = "export_evidence"
     OPEN_REMEDIATION_TASK = "open_remediation_task"
     RECORD_CONTAINMENT_DECISION = "record_containment_decision"
+    CLOSE_SCENE = "close_scene"
 
 
 class ActionTargetType(StrEnum):

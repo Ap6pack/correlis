@@ -239,3 +239,91 @@ def test_scene_routes_require_operator_credentials(env):
     unauthenticated = client.get(_url(), headers={"Authorization": ""})
     assert unauthenticated.status_code == 401
     assert unauthenticated.json()["detail"]["code"] == "operator_credentials_required"
+
+
+@pytest.fixture
+def analyst(env):
+    client, factory = env
+    operators = OperatorRepository(factory)
+    operators.create_operator(operator_id="op-2", display_name="Ian Responder")
+    operators.grant_tenant_role("op-2", "tenant-a", OperatorRole.ANALYST, granted_by="test")
+    token = operators.issue_credential("op-2", name="t", pepper=PEPPER).token
+    with factory.begin() as s:
+        s.add(_scene("tenant-a", "scene:closed", "closed"))
+    return client, factory, {"Authorization": f"Bearer {token}"}
+
+
+def test_analyst_records_scene_action(analyst):
+    client, factory, headers = analyst
+    response = client.post(
+        _url(suffix="/scene:a/actions"),
+        json={"type": "mark_contained", "reason": "Isolated web-01", "details": {"ticket": "IR-7"}},
+        headers=headers,
+    )
+    assert response.status_code == 202
+    body = response.json()
+    assert body["tenant_id"] == "tenant-a"
+    assert body["scene_state"] == "confirmed"
+    assert body["pending_state"] == "contained"
+    action = body["action"]
+    assert action["type"] == "mark_contained" and action["scene_id"] == "scene:a"
+    assert action["observation_id"] == f"action:{action['id']}"
+    assert action["evidence_ids"] == [f"action-note:{action['id']}"]
+    _assert_no_sequences(body)
+
+    from correlis_store import ObservationRepository
+
+    stored = ObservationRepository(factory).get("tenant-a", action["observation_id"])
+    assert stored.subject.id == "identity:operator:op-2"
+    assert stored.attributes["actor_display_name"] == "Ian Responder"
+    assert stored.attributes["action_attributes"]["details"] == {"ticket": "IR-7"}
+    assert stored.attributes["action_attributes"]["operator_role"] == "analyst"
+
+    record_only = client.post(
+        _url(suffix="/scene:b/actions"),
+        json={"type": "request_evidence", "reason": "Need EDR timeline"},
+        headers=headers,
+    )
+    assert record_only.status_code == 202
+    assert record_only.json()["pending_state"] is None
+
+
+def test_scene_action_errors(analyst):
+    client, _, headers = analyst
+
+    def post(suffix, payload, hdrs=headers):
+        return client.post(_url(suffix=suffix), json=payload, headers=hdrs)
+
+    viewer = post("/scene:a/actions", {"type": "close_scene", "reason": "x"}, hdrs={})
+    assert viewer.status_code == 404
+    assert viewer.json() == client.get(_url(suffix="/scene:missing")).json()
+
+    missing = post("/scene:missing/actions", {"type": "close_scene", "reason": "x"})
+    assert missing.status_code == 404
+    other_tenant = client.post(
+        _url(tenant="tenant-b", suffix="/scene:secret/actions"),
+        json={"type": "close_scene", "reason": "x"},
+        headers=headers,
+    )
+    assert other_tenant.status_code == 404
+
+    conflict = post("/scene:closed/actions", {"type": "mark_contained", "reason": "x"})
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "scene_action_not_applicable"
+    assert conflict.json()["detail"]["scene_state"] == "closed"
+
+    not_allowed = post("/scene:a/actions", {"type": "rerun_rule", "reason": "x"})
+    assert not_allowed.status_code == 422
+    assert not_allowed.json()["detail"]["code"] == "scene_action_type_not_allowed"
+    assert "close_scene" in not_allowed.json()["detail"]["allowed"]
+
+    unknown_evidence = post(
+        "/scene:a/actions",
+        {"type": "mark_contained", "reason": "x", "evidence_ids": ["nope"]},
+    )
+    assert unknown_evidence.status_code == 422
+    assert unknown_evidence.json()["detail"]["code"] == "scene_action_evidence_not_found"
+
+    assert post("/scene:a/actions", {"type": "mark_contained", "reason": ""}).status_code == 422
+    assert post("/scene:a/actions", {"type": "mark_contained", "reason": "  "}).status_code == 422
+    assert post("/scene:a/actions", {"type": "bogus", "reason": "x"}).status_code == 422

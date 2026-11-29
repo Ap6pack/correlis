@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
+from correlis_ontology import ANALYST_ACTION_SOURCE
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -139,6 +140,8 @@ class CollectorRepository:
             _clean(name, "name"),
             _clean(source, "source"),
         )
+        if source.casefold() == ANALYST_ACTION_SOURCE:
+            raise ValueError(f"source {ANALYST_ACTION_SOURCE!r} is reserved for Correlis actions")
         collector_id = _clean(collector_id or str(uuid.uuid4()), "collector_id")
         ts = _now()
         with self._session_scope() as s:

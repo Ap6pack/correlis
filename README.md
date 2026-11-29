@@ -41,12 +41,11 @@ Not yet built:
 - Browser sign-in (OIDC sessions) for operators; operators currently use bearer tokens.
 - HTTP APIs for entities, relationships, and correlations; these are available only
   through the admin CLI. Attack Scenes are readable over HTTP by granted operators.
-- Analyst actions over HTTP (confirm, reject, contain); grants above `viewer` are
-  stored but no route uses them yet.
+- Analyst actions on relationships (confirm, reject, suppress) and a per-scene action
+  history endpoint; scene actions are recorded and applied (see below).
 - A background worker or scheduler; every projector runs as an explicit,
   bounded operator command.
 - Entity resolution and merging.
-- Analyst-driven scene state transitions (`contained`, `closed`).
 - A user interface.
 
 ## What makes Correlis different
@@ -222,6 +221,41 @@ transitions as `correlis-admin attack-scenes lineage`, without raw observations,
 entity attributes. Responses omit Correlis's global ingest sequence values, because the sequence
 is shared across tenants and would reveal other tenants' ingestion volume; ordering derived from
 it is preserved. An unknown projection version returns an empty list.
+
+### Analyst actions on Attack Scenes
+
+Operators with the `analyst` (or `admin`) role can record actions on a scene:
+
+```bash
+curl -X POST -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data '{"type": "mark_contained", "reason": "Isolated web-01", "details": {"ticket": "IR-7"}}' \
+  "$B/<scene-id>/actions"
+```
+
+| Action | Effect |
+|---|---|
+| `mark_contained` | `observed` or `confirmed` → `contained` |
+| `close_scene` | `observed`, `confirmed`, or `contained` → `closed` |
+| `record_containment_decision`, `request_evidence`, `assign_owner` | Recorded only; no state change |
+
+Every action requires a non-blank `reason`. Correlis stores the reason's SHA-256 as an
+`analyst_note` evidence reference, and `evidence_ids` may add up to 20 existing evidence
+references from the same tenant. `details` holds up to 20 short string entries, such as a
+ticket or owner.
+
+An action is an immutable fact, not an edit. The API appends it as an `analyst_action`
+observation (source `correlis.action`, actor `identity:operator:<operator-id>`) through the
+normal ingest sequence and returns `202` with the scene's current state and the
+`pending_state` it expects. The Attack Scene projector applies state changes when it next
+runs, re-checking the rule against the state at that point, and records an
+`analyst_marked_contained` or `analyst_closed` transition that names the action observation as
+its trigger. Because state is derived from observations, a new projection version rebuilds the
+same result. A state change that is not valid for the scene's current projected state returns
+`409`; a viewer, a missing scene, and another tenant's scene all return the same `404`.
+
+Collectors cannot inject actions: collector ingestion rejects `analyst_action` observations, and
+the `correlis.action` source cannot be assigned to a collector.
 
 ## Authenticated observation ingestion
 
@@ -516,7 +550,7 @@ heuristic clustering, or event-time windows.
 
 ### Durable Attack Scene storage
 
-Attack Scene persistence is versioned and tenant-scoped. The operator-controlled projector consumes the read-only, sequence-bounded membership planner and writes scenes, graph membership, observation lineage, and automatic state transitions atomically with checkpoint advancement. Deterministic `COR-SEQ-001` relationships are separate roots whose immutable support lineage supplies vulnerability context; shared descendants can belong to multiple rooted scenes without merging them. `COR-SEQ-002` advances a scene to `confirmed`, while `COR-SEQ-003` extends its graph without another automatic transition. Automatic projection never produces or regresses `contained` or `closed`, and preserves existing operator-facing title, summary, and uncertainty. Granted operators read scenes through the tenant-scoped HTTP API, and no AI or heuristic clustering determines scene truth. The existing `SceneBuilder` remains an in-memory demo/compatibility path.
+Attack Scene persistence is versioned and tenant-scoped. The operator-controlled projector consumes the read-only, sequence-bounded membership planner and writes scenes, graph membership, observation lineage, and automatic state transitions atomically with checkpoint advancement. Deterministic `COR-SEQ-001` relationships are separate roots whose immutable support lineage supplies vulnerability context; shared descendants can belong to multiple rooted scenes without merging them. `COR-SEQ-002` advances a scene to `confirmed`, while `COR-SEQ-003` extends its graph without another automatic transition. Automatic projection never produces or regresses `contained` or `closed` (only analyst actions do), and preserves existing operator-facing title, summary, and uncertainty. Granted operators read scenes through the tenant-scoped HTTP API, and no AI or heuristic clustering determines scene truth. The existing `SceneBuilder` remains an in-memory demo/compatibility path.
 
 Run the upstream entity, relationship, and correlation projections first, then
 execute one bounded batch explicitly:

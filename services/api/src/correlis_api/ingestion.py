@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from correlis_ontology import OntologyRegistry
 from correlis_ontology.errors import OntologyValidationError
-from correlis_schema import Observation
+from correlis_schema import EventClass, Observation
 from correlis_store import (
     AuthenticatedCollectorPrincipal,
     ImmutableRecordConflict,
@@ -82,6 +82,14 @@ def _scope_check(
             "message": (
                 "The observation source is outside the authenticated collector source scope."
             ),
+        }
+        if index is not None:
+            detail["item_index"] = index
+        raise HTTPException(status_code=403, detail=detail)
+    if observation.event_class == EventClass.ANALYST_ACTION:
+        detail = {
+            "code": "collector_event_class_not_allowed",
+            "message": "Analyst actions are recorded by Correlis and cannot be ingested.",
         }
         if index is not None:
             detail["item_index"] = index
