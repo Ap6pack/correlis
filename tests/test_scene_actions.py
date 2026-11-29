@@ -380,3 +380,45 @@ def test_list_scene_actions_pages_oldest_first(pipeline):
     assert [a.id for a in third.items] == ids[4:] and third.next_anchor is None
     assert list_scene_actions(sf, tenant_id="demo", scene_id="scene:other").items == ()
     assert list_scene_actions(sf, tenant_id="other", scene_id=scene_id).items == ()
+
+
+def test_scene_request_fingerprint_is_stable(tmp_path):
+    """Stored idempotent actions must keep replaying across refactors.
+
+    The expected value was produced by the scene recorder released in #38.
+    """
+
+    from datetime import UTC, datetime
+
+    from correlis_store.models import AttackSceneRecord
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'fp.sqlite'}", future=True)
+    Base.metadata.create_all(engine)
+    sf = create_session_factory(engine)
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    with sf.begin() as s:
+        s.add(
+            AttackSceneRecord(
+                projection_version="1",
+                tenant_id="demo",
+                scene_id="scene:a",
+                entity_projection_version="1",
+                relationship_projection_version="1",
+                title="x",
+                state="confirmed",
+                first_seen=t,
+                last_seen=t,
+                first_ingest_sequence=1,
+                last_ingest_sequence=1,
+                summary=None,
+                uncertainty_json=[],
+                created_at=t,
+                updated_at=t,
+            )
+        )
+    recorded = _record(
+        sf, "scene:a", OperationalActionType.MARK_CONTAINED, reason="why", details={"k": "v"}
+    )
+    assert recorded.action.attributes["request_sha256"] == (
+        "315399e868c273dd4585116cb0abca9970ac18fb57de88adf8fccae2c8639fe8"
+    )

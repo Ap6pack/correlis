@@ -349,7 +349,7 @@ def test_idempotency_key_header(analyst):
 
 
 def test_scene_action_history(analyst, monkeypatch):
-    from correlis_store import scene_actions
+    from correlis_store import analyst_actions as scene_actions
 
     monkeypatch.setattr(scene_actions, "_HISTORY_SCAN_BATCH", 2)
     client, _, headers = analyst

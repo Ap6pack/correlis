@@ -44,6 +44,7 @@ from .ingestion import router as ingestion_router
 from .observation_queries import router as observation_queries_router
 from .observation_stream import router as observation_stream_router
 from .operators import router as operators_router
+from .relationships import router as relationships_router
 from .request_context import RequestIdMiddleware
 from .scenarios import ScenarioNotFoundError, ScenarioRepository
 from .scene import SceneBuilder, build_scene
@@ -249,6 +250,7 @@ def create_app(
     api.include_router(observation_stream_router)
     api.include_router(operators_router)
     api.include_router(attack_scenes_router)
+    api.include_router(relationships_router)
 
     @api.get("/health", response_model=LiveHealthResponse)
     async def health() -> LiveHealthResponse:

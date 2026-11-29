@@ -41,8 +41,8 @@ Not yet built:
 - Browser sign-in (OIDC sessions) for operators; operators currently use bearer tokens.
 - HTTP APIs for entities, relationships, and correlations; these are available only
   through the admin CLI. Attack Scenes are readable over HTTP by granted operators.
-- Analyst actions on relationships (confirm, reject, suppress); scene actions are
-  recorded and applied (see below).
+- Effects of relationship reviews on correlation and Attack Scene membership; reviews
+  are recorded and reported, but rejected or suppressed edges still participate.
 - A background worker or scheduler; every projector runs as an explicit,
   bounded operator command.
 - Entity resolution and merging.
@@ -272,6 +272,32 @@ the acting operator's ID, display name, and role, the scene state when the actio
 and the expected state for state-changing actions. Pages continue with the opaque `next_cursor`,
 which is bound to the tenant, projection version, and scene. History is built by scanning the
 tenant's `correlis.action` observations, which is cheap at human action volumes.
+
+### Analyst review of relationships
+
+Analysts can confirm, reject, or suppress a relationship in a relationship projection version:
+
+```bash
+R=http://localhost:8080/api/v1/tenants/tenant-a/relationship-projections/1/relationships/<relationship-id>/actions
+curl -X POST -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: case-7-confirm" \
+  --data '{"type": "confirm_relationship", "reason": "EDR shows the exploit"}' "$R"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$R"
+```
+
+`confirm_relationship`, `reject_relationship`, and `suppress_relationship` set the review status
+to `confirmed`, `rejected`, or `suppressed`. They use the same request body, evidence, details,
+`Idempotency-Key`, role (`analyst` to record, `viewer` to read), and error rules as scene actions.
+Setting the status a relationship already has returns `409 relationship_action_not_applicable`.
+The `GET` response contains the current `review` (status, deciding action, time, and operator)
+and the paginated action history, oldest first.
+
+A review does not change the edge itself: its observed or deterministic provenance, evidence,
+and derivation lineage stay as they are. The review status is derived at read time from the
+recorded actions, where the latest action wins, so it takes effect immediately without a
+projector run. It applies to the same relationship ID in every relationship projection version
+and survives rebuilds. Reviews do not yet remove edges from correlation or Attack Scene
+membership.
 
 Collectors cannot inject actions: collector ingestion rejects `analyst_action` observations, and
 the `correlis.action` source cannot be assigned to a collector.
