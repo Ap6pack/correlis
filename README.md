@@ -42,8 +42,8 @@ Not yet built:
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
-- Effects of relationship reviews on correlation and Attack Scene membership; reviews
-  are recorded and reported, but rejected or suppressed edges still participate.
+- Pruning disputed edges from correlation or Attack Scene membership; rejected and
+  suppressed edges are reported on scenes but still participate.
 - A background worker or scheduler; every projector runs as an explicit,
   bounded operator command.
 - Entity resolution and merging.
@@ -223,6 +223,15 @@ entity attributes. Responses omit Correlis's global ingest sequence values, beca
 is shared across tenants and would reveal other tenants' ingestion volume; ordering derived from
 it is preserved. An unknown projection version returns an empty list.
 
+Every scene response (list, detail, and lineage) includes a `review_summary` of analyst
+relationship reviews on its member edges: `disputed` (any member rejected or suppressed), the
+root edge's ID, `root_review_status`, and `root_disputed`, and counts of `confirmed`, `rejected`,
+`suppressed`, and `unreviewed` members. Each relationship in the lineage carries its own
+`review`. These are annotations only: a disputed scene keeps its membership and state. Because
+reviews are derived from recorded actions at read time, the annotations update immediately,
+without a projector run. A list page computes all of its summaries with one membership query
+and one review scan.
+
 ### Entity and relationship HTTP API
 
 Operators with the `viewer` role can read a tenant's projected graph:
@@ -328,8 +337,8 @@ A review does not change the edge itself: its observed or deterministic provenan
 and derivation lineage stay as they are. The review status is derived at read time from the
 recorded actions, where the latest action wins, so it takes effect immediately without a
 projector run. It applies to the same relationship ID in every relationship projection version
-and survives rebuilds. Reviews do not yet remove edges from correlation or Attack Scene
-membership.
+and survives rebuilds. Attack Scenes report reviews of their member edges (see
+`review_summary` above) but do not remove disputed edges from correlation or membership.
 
 Collectors cannot inject actions: collector ingestion rejects `analyst_action` observations, and
 the `correlis.action` source cannot be assigned to a collector.

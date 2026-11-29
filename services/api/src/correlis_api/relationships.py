@@ -397,7 +397,7 @@ class RelationshipLineageResponse(BaseModel):
     truncated: RelationshipLineageTruncation
 
 
-def _review_response(review: RelationshipReview) -> RelationshipReviewResponse:
+def review_response(review: RelationshipReview) -> RelationshipReviewResponse:
     decided = review.action
     return RelationshipReviewResponse(
         status=review.status,
@@ -428,7 +428,7 @@ def _relationship_response(
         last_seen=r.last_seen,
         created_at=r.created_at,
         updated_at=r.updated_at,
-        review=_review_response(review),
+        review=review_response(review),
     )
 
 
