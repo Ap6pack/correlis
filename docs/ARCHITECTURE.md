@@ -49,10 +49,11 @@ The target architecture above is the destination, not the current deployment. To
 - **Operator access:** operators are a separate principal from collectors, with
   per-tenant `viewer`/`analyst`/`admin` grants. Granted operators read Attack Scenes
   over tenant-scoped HTTP routes using bearer tokens, and analysts record actions
-  that the scene projector applies (`contained`, `closed`).
+  that the scene projector applies (`contained`, `closed`) and review relationships
+  (`confirmed`, `rejected`, `suppressed`).
 - **Not yet built:** raw evidence-content storage, browser sign-in for operators,
   HTTP query APIs over entities, relationships, and correlations, entity resolution,
-  analyst actions on relationships, case/export integrations, the optional AI analyst service, and the
+  effects of relationship reviews on correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 
 ## Core components
@@ -370,3 +371,14 @@ retry resolves to the same immutable observation; the stored request fingerprint
 distinguishes a true retry (replayed) from key reuse (`409`). A concurrent duplicate that
 loses the write race is answered as a replay of the winner. `GET .../scenes/{scene_id}/actions`
 reconstructs each `OperationalAction` from its observation for read-only history.
+
+Relationship reviews share the same recording path (`correlis_store.analyst_actions`) but are
+not applied by any projector. Deterministic relationships are written by the correlation
+projector after the relationship projector has advanced, so applying reviews in either
+projector would make the result depend on operator run order. Instead, a relationship's review
+status is a fold over its Correlis-recorded action observations, ordered by
+`(event_time, observation_id)`: the latest confirm, reject, or suppress wins. Because
+relationship IDs are deterministic across graph versions, one review covers the edge in every
+relationship projection version and is unaffected by rebuilds. Provenance on the edge itself is
+not rewritten; the analyst-confirmed and analyst-rejected provenance classes are expressed as
+this review status.

@@ -111,6 +111,12 @@ Explicitly confirmed by an attributable analyst action.
 
 Explicitly rejected by an attributable analyst action.
 
+Persistent relationships keep their observed or deterministic provenance. Analyst
+confirmation and rejection are recorded as `confirm_relationship` and
+`reject_relationship` action observations (plus `suppress_relationship`), and a
+relationship's review status (`unreviewed`, `confirmed`, `rejected`, `suppressed`) is
+derived from the latest such action on its relationship ID.
+
 ## Attack scene
 
 An attack scene is a time-aware projection containing:
