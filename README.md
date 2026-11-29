@@ -38,9 +38,11 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- Analyst/operator authentication and tenant-scoped authorization.
-- HTTP APIs for entities, relationships, correlations, and Attack Scenes; these
-  are available only through the admin CLI.
+- Browser sign-in (OIDC sessions) for operators; operators currently use bearer tokens.
+- HTTP APIs for entities, relationships, and correlations; these are available only
+  through the admin CLI. Attack Scenes are readable over HTTP by granted operators.
+- Analyst actions over HTTP (confirm, reject, contain); grants above `viewer` are
+  stored but no route uses them yet.
 - A background worker or scheduler; every projector runs as an explicit,
   bounded operator command.
 - Entity resolution and merging.
@@ -200,7 +202,26 @@ Tenant-scoped operator routes live under `/api/v1/tenants/{tenant_id}/` and requ
 role for that tenant. A missing grant and an insufficient role both return the same `404` as a
 missing resource, so tenant IDs cannot be probed; the audit log records the real reason.
 Collector tokens are rejected on operator routes, and operator tokens on collector routes.
-Tenant-scoped Attack Scene routes are not available yet.
+
+### Attack Scene HTTP API
+
+Operators with at least the `viewer` role for a tenant can read that tenant's persistent
+Attack Scenes:
+
+```bash
+B=http://localhost:8080/api/v1/tenants/tenant-a/attack-scene-projections/1/scenes
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B?state=confirmed&limit=50"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B?after_scene_id=<next_after_scene_id>"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B/<scene-id>"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B/<scene-id>/lineage"
+```
+
+Listing uses `scene_id` keyset pagination bounded by `CORRELIS_QUERY_DEFAULT_PAGE_SIZE` and
+`CORRELIS_QUERY_MAX_PAGE_SIZE`. Lineage returns the same membership identifiers and state
+transitions as `correlis-admin attack-scenes lineage`, without raw observations, evidence, or
+entity attributes. Responses omit Correlis's global ingest sequence values, because the sequence
+is shared across tenants and would reveal other tenants' ingestion volume; ordering derived from
+it is preserved. An unknown projection version returns an empty list.
 
 ## Authenticated observation ingestion
 
@@ -495,7 +516,7 @@ heuristic clustering, or event-time windows.
 
 ### Durable Attack Scene storage
 
-Attack Scene persistence is versioned and tenant-scoped. The operator-controlled projector consumes the read-only, sequence-bounded membership planner and writes scenes, graph membership, observation lineage, and automatic state transitions atomically with checkpoint advancement. Deterministic `COR-SEQ-001` relationships are separate roots whose immutable support lineage supplies vulnerability context; shared descendants can belong to multiple rooted scenes without merging them. `COR-SEQ-002` advances a scene to `confirmed`, while `COR-SEQ-003` extends its graph without another automatic transition. Automatic projection never produces or regresses `contained` or `closed`, and preserves existing operator-facing title, summary, and uncertainty. No public HTTP Attack Scene API exists, and no AI or heuristic clustering determines scene truth. The existing `SceneBuilder` remains an in-memory demo/compatibility path.
+Attack Scene persistence is versioned and tenant-scoped. The operator-controlled projector consumes the read-only, sequence-bounded membership planner and writes scenes, graph membership, observation lineage, and automatic state transitions atomically with checkpoint advancement. Deterministic `COR-SEQ-001` relationships are separate roots whose immutable support lineage supplies vulnerability context; shared descendants can belong to multiple rooted scenes without merging them. `COR-SEQ-002` advances a scene to `confirmed`, while `COR-SEQ-003` extends its graph without another automatic transition. Automatic projection never produces or regresses `contained` or `closed`, and preserves existing operator-facing title, summary, and uncertainty. Granted operators read scenes through the tenant-scoped HTTP API, and no AI or heuristic clustering determines scene truth. The existing `SceneBuilder` remains an in-memory demo/compatibility path.
 
 Run the upstream entity, relationship, and correlation projections first, then
 execute one bounded batch explicitly:
@@ -532,6 +553,5 @@ correlis-admin attack-scenes lineage \
 Scene lineage returns only durable scene membership and state transitions; it does not
 expand raw observation payloads, evidence, entity attributes, credentials, or correlation
 manifests. Relationship and entity details remain available through their existing admin
-commands. Persistent Attack Scenes are not exposed through HTTP: collector credentials are
-not analyst/operator authorization. A future change will introduce a separate tenant-scoped
-operator authorization boundary before HTTP scene endpoints are added.
+commands. Over HTTP, the same reads are available to operators with a tenant grant (see
+[Attack Scene HTTP API](#attack-scene-http-api)); collector credentials never authorize them.

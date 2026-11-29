@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from sqlalchemy.engine import Engine
 
 from . import __version__
+from .attack_scenes import router as attack_scenes_router
 from .body_limits import IngestionBodyLimitMiddleware
 from .collector_auth import get_authenticated_collector
 from .dependencies import get_ontology_registry, get_scenario_repository
@@ -247,6 +248,7 @@ def create_app(
     api.include_router(observation_queries_router)
     api.include_router(observation_stream_router)
     api.include_router(operators_router)
+    api.include_router(attack_scenes_router)
 
     @api.get("/health", response_model=LiveHealthResponse)
     async def health() -> LiveHealthResponse:

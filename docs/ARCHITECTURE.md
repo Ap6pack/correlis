@@ -46,9 +46,12 @@ The target architecture above is the destination, not the current deployment. To
 - **Operator-run only:** every projector runs as an explicit bounded `correlis-admin`
   batch; there is no background worker or scheduler. The durable stream is the
   PostgreSQL ingest sequence; no external broker is used.
-- **Not yet built:** raw evidence-content storage, analyst/operator authorization,
-  HTTP query APIs over projections, entity resolution, analyst-driven scene state
-  transitions, case/export integrations, the optional AI analyst service, and the
+- **Operator access:** operators are a separate principal from collectors, with
+  per-tenant `viewer`/`analyst`/`admin` grants. Granted operators read Attack Scenes
+  over tenant-scoped HTTP routes using bearer tokens.
+- **Not yet built:** raw evidence-content storage, browser sign-in for operators,
+  HTTP query APIs over entities, relationships, and correlations, entity resolution,
+  analyst-driven scene state transitions, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 
 ## Core components
@@ -318,7 +321,7 @@ clustering, or event-time windows.
 
 ## Durable Attack Scene read model
 
-The durable Attack Scene tables form a tenant- and projection-version-scoped operational read model over the persistent ontology graph. The operator-controlled projector persists the read-only, sequence-bounded planner output in the same transaction as checkpoint advancement. `COR-SEQ-001` deterministically roots separate scenes and immutable root support supplies vulnerability context. `COR-SEQ-002` advances state to `confirmed`; `COR-SEQ-003` extends membership without another automatic transition. Shared descendants can occur in multiple scenes without merging roots. Existing operator title, summary, and uncertainty are preserved, and `contained`/`closed` are neither automatically produced nor regressed. Run one bounded batch with `correlis-admin attack-scene-projection run --version 1 --limit 100`. There is no public HTTP Attack Scene API; neither `SceneBuilder`, AI, heuristic clustering, nor independent relationship discovery participates in durable scene truth.
+The durable Attack Scene tables form a tenant- and projection-version-scoped operational read model over the persistent ontology graph. The operator-controlled projector persists the read-only, sequence-bounded planner output in the same transaction as checkpoint advancement. `COR-SEQ-001` deterministically roots separate scenes and immutable root support supplies vulnerability context. `COR-SEQ-002` advances state to `confirmed`; `COR-SEQ-003` extends membership without another automatic transition. Shared descendants can occur in multiple scenes without merging roots. Existing operator title, summary, and uncertainty are preserved, and `contained`/`closed` are neither automatically produced nor regressed. Run one bounded batch with `correlis-admin attack-scene-projection run --version 1 --limit 100`. Operators read scenes over the tenant-scoped HTTP API described below; neither `SceneBuilder`, AI, heuristic clustering, nor independent relationship discovery participates in durable scene truth.
 
 The `correlis-admin attack-scenes list`, `show`, and `lineage` commands provide the
 read-only operator inspection boundary. All require explicit tenant and scene projection
@@ -326,6 +329,23 @@ versions; list traversal is deterministic `scene_id` keyset pagination. Lineage 
 membership identifiers and ordered state transitions without hydrating raw observations,
 evidence, or entity attributes. Operators can follow entity and relationship identifiers
 through the existing dedicated admin commands. These reads neither execute projections nor
-touch checkpoints. Persistent scene HTTP routes remain intentionally absent because
-collector credentials are not analyst/operator authorization; a future HTTP surface requires
-a separate tenant-scoped operator authorization boundary.
+touch checkpoints.
+
+## Operator authorization boundary
+
+Operators are people, authenticated with `correlis_op_v1` bearer tokens that use a separate
+HMAC domain from collector tokens, so neither credential type verifies as the other. An
+operator has a global identity and reaches a tenant only through an explicit grant
+(`viewer` < `analyst` < `admin`).
+
+Every route under `/api/v1/tenants/{tenant_id}/` depends on `require_tenant_role`, which
+authenticates the operator, resolves the grant for the path tenant, and hands the route a
+trusted `OperatorTenantContext`. Routes query repositories only with that context's tenant.
+A missing grant and an insufficient role return the same `404` as a missing resource, so tenant
+IDs cannot be enumerated; `operator_auth_events` records the real reason for every decision. A
+test walks the application's routes, cross-checked against the OpenAPI schema, and fails if any
+tenant route lacks the guard.
+
+The read-only Attack Scene routes (list, detail, lineage) mirror the admin CLI reads but omit
+global ingest sequence values, which are shared across tenants. Browser sessions (OIDC) and
+analyst-action routes are future work.

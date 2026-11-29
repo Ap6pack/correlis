@@ -335,6 +335,6 @@ listing orders by `scene_id` and uses keyset pagination. Lineage returns only sc
 entity, relationship, observation-membership, and ordered state-transition contracts. It
 does not expand raw observation payloads, evidence locators or bytes, entity attributes,
 credentials, or manifests; existing entity and relationship admin commands provide their
-own detail surfaces. No persistent Attack Scene HTTP route exists. Collector credentials
-must not be interpreted as operator authorization, and HTTP exposure awaits a separate
-tenant-scoped operator authorization boundary.
+own detail surfaces. Granted operators can read the same scene, membership, and transition
+data over the tenant-scoped HTTP API, which omits ingest sequence values because the sequence is
+global across tenants. Collector credentials never authorize these reads.
