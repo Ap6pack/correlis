@@ -364,3 +364,9 @@ applies; analyst input never makes the projector fail. Scene state therefore rem
 function of the observation stream and rebuilds identically in a new projection version.
 Collector ingestion rejects `analyst_action` observations and collectors cannot use the
 `correlis.action` source, so only this path can produce state-changing actions.
+
+An optional `Idempotency-Key` derives the action ID from the tenant, operator, and key, so a
+retry resolves to the same immutable observation; the stored request fingerprint
+distinguishes a true retry (replayed) from key reuse (`409`). A concurrent duplicate that
+loses the write race is answered as a replay of the winner. `GET .../scenes/{scene_id}/actions`
+reconstructs each `OperationalAction` from its observation for read-only history.
