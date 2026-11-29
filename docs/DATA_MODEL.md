@@ -178,6 +178,39 @@ Credential metadata keyed by `credential_id` with a composite reference to the o
 
 Append-only operational authentication audit records for successful and rejected collector authentication. Audit identifiers may be null for malformed or unknown credentials and events store request metadata only, never authorization headers, complete tokens, plaintext secrets, digests, or request bodies. These records are operational audit data, not canonical cyber observations.
 
+## Operator identity tables
+
+Migration `0012_operator_identity` adds operator identity storage. Operators are a separate
+principal type from collectors. `correlis-admin` manages these tables; no HTTP route uses them yet.
+
+### `operators`
+
+Global operator registry keyed by `operator_id`. Records include the display name, enabled or
+disabled status, creation and update timestamps, disabled timestamp, and last successful
+authentication timestamp. An operator belongs to no tenant; tenant access comes only from grants.
+
+### `operator_tenant_grants`
+
+One role per `(operator_id, tenant_id)`: `viewer`, `analyst`, or `admin`, enforced by a check
+constraint. Roles are ordered, so a higher role satisfies a lower requirement. Rows record who
+granted the role and when. Revoking a grant deletes the row; the audit trail lives in
+`operator_auth_events`.
+
+### `operator_credentials`
+
+Credential metadata keyed by `credential_id` with a reference to the owning operator. Tokens use
+the `correlis_op_v1.<credential_id>.<secret>` format and a dedicated HMAC domain, so collector
+and operator digests are never interchangeable. `expires_at` is mandatory: 30 days by default and
+at most 90 days after issuance. The table never stores complete tokens or plaintext secrets.
+
+### `operator_auth_events`
+
+Append-only audit records for operator authentication (`event_kind = authentication`) and tenant
+authorization (`event_kind = authorization`) decisions, including the requested tenant and
+required role for authorization. Missing grants and insufficient roles are recorded with distinct
+reason codes even though clients will see the same response. Like collector audit events, these
+rows never contain tokens, secrets, digests, or request bodies.
+
 ## Ingestion data-model notes
 
 Authenticated ingestion introduces no new persistence table. Observations and evidence references continue to be stored immutably in the existing tables. The submitted `ingest_time` is canonical normalized-observation data and participates in immutable observation identity, while `inserted_at` is the database storage timestamp assigned by the platform. Tenant and source values are authorized against the authenticated collector principal before persistence, and the stored observation copy uses that trusted principal scope.

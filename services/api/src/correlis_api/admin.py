@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -24,6 +25,8 @@ from correlis_store import (
     CorrelationRepository,
     EntityProjectionHandler,
     EntityRepository,
+    OperatorRepository,
+    OperatorRole,
     ProjectionRepository,
     ProjectionRunner,
     ProjectorFailureStatus,
@@ -69,6 +72,14 @@ def _dt(v):
     return datetime.fromisoformat(v) if v else None
 
 
+def _default_granted_by() -> str:
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = "unknown"
+    return f"correlis-admin:{user}"[:128]
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="correlis-admin")
     sub = p.add_subparsers(dest="group", required=True)
@@ -100,6 +111,40 @@ def build_parser():
     x = a.add_parser("list")
     x.add_argument("--tenant-id", required=True)
     x.add_argument("--collector-id")
+    x.add_argument("--limit", type=int, default=100)
+    op = sub.add_parser("operators").add_subparsers(dest="cmd", required=True)
+    x = op.add_parser("create")
+    x.add_argument("--display-name", required=True)
+    x.add_argument("--operator-id")
+    x = op.add_parser("list")
+    x.add_argument("--limit", type=int, default=100)
+    for n in ("show", "enable", "disable"):
+        x = op.add_parser(n)
+        x.add_argument("--operator-id", required=True)
+    x = op.add_parser("grant")
+    x.add_argument("--operator-id", required=True)
+    x.add_argument("--tenant-id", required=True)
+    x.add_argument("--role", required=True, choices=[role.value for role in OperatorRole])
+    x.add_argument("--granted-by")
+    x = op.add_parser("revoke-grant")
+    x.add_argument("--operator-id", required=True)
+    x.add_argument("--tenant-id", required=True)
+    x = op.add_parser("grants")
+    x.add_argument("--operator-id")
+    x.add_argument("--tenant-id")
+    oc = sub.add_parser("operator-credentials").add_subparsers(dest="cmd", required=True)
+    x = oc.add_parser("issue")
+    x.add_argument("--operator-id", required=True)
+    x.add_argument("--name", required=True)
+    x.add_argument("--expires-at")
+    x = oc.add_parser("list")
+    x.add_argument("--operator-id", required=True)
+    x = oc.add_parser("revoke")
+    x.add_argument("--credential-id", required=True)
+    oa = sub.add_parser("operator-auth-events").add_subparsers(dest="cmd", required=True)
+    x = oa.add_parser("list")
+    x.add_argument("--operator-id")
+    x.add_argument("--tenant-id")
     x.add_argument("--limit", type=int, default=100)
     pr = sub.add_parser("projectors").add_subparsers(dest="cmd", required=True)
     x = pr.add_parser("register")
@@ -230,6 +275,7 @@ def main(argv=None) -> int:
         correlations = CorrelationRepository(sf)
         attack_scene_projections = AttackSceneProjectionRepository(sf)
         attack_scenes = AttackSceneRepository(sf)
+        operators = OperatorRepository(sf)
         if args.group == "collectors" and args.cmd == "create":
             out = r.create_collector(
                 tenant_id=args.tenant_id,
@@ -270,6 +316,63 @@ def main(argv=None) -> int:
         elif args.group == "auth-events" and args.cmd == "list":
             out = r.list_auth_events(
                 tenant_id=args.tenant_id, collector_id=args.collector_id, limit=args.limit
+            )
+        elif args.group == "operators" and args.cmd == "create":
+            out = operators.create_operator(
+                display_name=args.display_name, operator_id=args.operator_id
+            )
+        elif args.group == "operators" and args.cmd == "list":
+            out = operators.list_operators(limit=args.limit)
+        elif args.group == "operators" and args.cmd == "show":
+            operator = operators.get_operator(args.operator_id)
+            if operator is None:
+                raise RuntimeError("operator not found")
+            out = {
+                "operator": operator,
+                "grants": operators.list_tenant_grants(operator_id=args.operator_id),
+            }
+        elif args.group == "operators" and args.cmd == "enable":
+            out = operators.enable_operator(args.operator_id)
+        elif args.group == "operators" and args.cmd == "disable":
+            out = operators.disable_operator(args.operator_id)
+        elif args.group == "operators" and args.cmd == "grant":
+            out = operators.grant_tenant_role(
+                args.operator_id,
+                args.tenant_id,
+                OperatorRole(args.role),
+                granted_by=args.granted_by or _default_granted_by(),
+            )
+        elif args.group == "operators" and args.cmd == "revoke-grant":
+            out = operators.revoke_tenant_grant(args.operator_id, args.tenant_id)
+        elif args.group == "operators" and args.cmd == "grants":
+            out = operators.list_tenant_grants(
+                operator_id=args.operator_id, tenant_id=args.tenant_id
+            )
+        elif args.group == "operator-credentials" and args.cmd == "issue":
+            out = operators.issue_credential(
+                args.operator_id,
+                name=args.name,
+                pepper=os.getenv("CORRELIS_CREDENTIAL_PEPPER"),
+                expires_at=_dt(args.expires_at),
+            )
+            print(
+                json.dumps(
+                    {
+                        "credential": _jsonable(out.credential),
+                        "token": out.token,
+                        "warning": "Store this token now; it cannot be retrieved again.",
+                    },
+                    sort_keys=True,
+                )
+            )
+            return 0
+        elif args.group == "operator-credentials" and args.cmd == "list":
+            out = operators.list_credentials(args.operator_id)
+        elif args.group == "operator-credentials" and args.cmd == "revoke":
+            out = operators.revoke_credential(args.credential_id)
+        elif args.group == "operator-auth-events" and args.cmd == "list":
+            out = operators.list_auth_events(
+                operator_id=args.operator_id, tenant_id=args.tenant_id, limit=args.limit
             )
         elif args.group == "projectors" and args.cmd == "register":
             if args.name == CORRELATION_PROJECTOR_NAME:
