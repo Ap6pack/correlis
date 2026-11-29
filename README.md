@@ -13,18 +13,39 @@ each conclusion.
 
 ## Product state
 
-**Pre-alpha foundation.** The repository currently contains:
+**Pre-alpha.** Correlis has a working, operator-run backend pipeline from
+authenticated collector ingestion to durable Attack Scenes:
 
-- Versioned cyber observation, entity, relationship, evidence, and attack-scene contracts.
-- Explicit provenance classes: observed, deterministic, analytic, AI-suggested,
-  analyst-confirmed, and analyst-rejected.
-- A deterministic scene builder with evidence-linked derived relationships.
-- A FastAPI service for scenario inspection and WebSocket replay.
-- A complete synthetic initial-access-to-lateral-movement reference scenario.
-- Public architecture and canonical data-model documentation.
+- Versioned cyber observation, entity, relationship, evidence, and attack-scene
+  contracts, with explicit provenance classes: observed, deterministic, analytic,
+  AI-suggested, analyst-confirmed, and analyst-rejected.
+- A versioned core ontology for entity types, identity candidates, directed
+  relationship constraints, and evidence-backed operational actions.
+- Tenant-scoped collector authentication with offline credential administration.
+- Authenticated single and batch observation ingestion into an immutable
+  PostgreSQL observation and evidence-reference store.
+- Collector-scoped observation readback and a resumable server-sent-event stream.
+- A durable global ingest sequence with versioned projector checkpoints and
+  poison-observation failure handling.
+- Persistent entity and observed-relationship projections with full lineage.
+- A deterministic correlation projector executing immutable rulesets
+  (`COR-SEQ-001` exploit, `COR-SEQ-002` compromise, `COR-SEQ-003` lateral
+  movement) with derivation and evidence lineage.
+- Persistent, versioned Attack Scenes built from deterministic correlation
+  roots, with read-only administration through `correlis-admin`.
+- A file-backed synthetic reference scenario with an in-memory scene builder and
+  WebSocket replay for demos and contract compatibility.
 
-The current scenario service is a contract and replay vertical slice. It is not
-the production event store.
+Not yet built:
+
+- Analyst/operator authentication and tenant-scoped authorization.
+- HTTP APIs for entities, relationships, correlations, and Attack Scenes; these
+  are available only through the admin CLI.
+- A background worker or scheduler; every projector runs as an explicit,
+  bounded operator command.
+- Entity resolution and merging.
+- Analyst-driven scene state transitions (`contained`, `closed`).
+- A user interface.
 
 ## What makes Correlis different
 
@@ -60,8 +81,11 @@ Then open:
 ```text
 packages/correlis-schema/   Stable cyber contracts
 packages/correlis-ontology/ Versioned object, relationship, and action semantics
-services/api/               Reference API and replay service
+packages/correlis-store/    Persistence, projectors, correlation, and Attack Scenes
+services/api/               HTTP API, collector stream, and correlis-admin CLI
+migrations/                 Alembic database migrations
 scenarios/                  Reproducible attack scenarios
+scripts/                    Local bootstrap and smoke-test helpers
 docs/                       Public architecture and data-model documentation
 ```
 
@@ -107,8 +131,8 @@ PostgreSQL integration tests may migrate, downgrade, and truncate the test table
 in `correlis_test`. The normal `make test` command remains SQLite-backed and does
 not require PostgreSQL.
 
-This configures only the local persistence foundation; the current API does not
-ingest observations into, or query observations from, this database.
+The API's ingestion, readback, and stream endpoints and all `correlis-admin`
+projector commands use this database. Scenario endpoints remain file-backed.
 
 ## API health checks
 
@@ -170,7 +194,7 @@ curl \
 
 Batches use `{ "observations": [...] }`, require at least one item, and are bounded by `CORRELIS_INGEST_MAX_BATCH_SIZE`. Batch prevalidation checks every tenant scope, source scope, and ontology relationship before writing any item. After prevalidation succeeds, items are persisted in input order with independent commits; per-item conflicts are reported without stopping later valid items, and retrying the complete batch is safe because identical records return `existing`. Duplicate IDs are processed in input order, so identical duplicates produce `created` then `existing`, while conflicting duplicates produce `created` then `conflict`.
 
-Request IDs are resolved once per HTTP request from a safe `X-Request-ID` value or a generated UUID. The same ID appears in authentication audit events, ingestion response bodies, response headers, and operational logs. Ingestion requires `application/json` or `application/*+json`; `CORRELIS_INGEST_MAX_BODY_BYTES` limits request bytes independently of the item-count limit. Ingestion validates the canonical schema and core ontology, but it does not yet build a persistent Attack Scene or publish observations to a durable processing stream.
+Request IDs are resolved once per HTTP request from a safe `X-Request-ID` value or a generated UUID. The same ID appears in authentication audit events, ingestion response bodies, response headers, and operational logs. Ingestion requires `application/json` or `application/*+json`; `CORRELIS_INGEST_MAX_BODY_BYTES` limits request bytes independently of the item-count limit. Ingestion validates the canonical schema and core ontology and assigns each committed observation a durable ingest sequence (see below). Ingestion itself does not run projectors; entities, relationships, correlations, and Attack Scenes are built by explicit operator-run projector batches.
 
 ## Collector observation readback
 
@@ -223,7 +247,7 @@ Projectors consume Correlis's durable global observation sequence as versioned s
 
 Projection handlers are database-only: projection writes and checkpoint advancement commit in the same SQLAlchemy transaction. Each projector version is protected by an exclusive checkpoint row lock while a bounded batch runs. The runner captures the observation high watermark at batch start, processes sequence entries in ingest-sequence order, and does not include observations that arrive after that boundary until a later run.
 
-When a handler raises `ProjectionHandlerError`, Correlis treats it as an expected poison observation: the item savepoint rolls back, a durable sanitized projector failure is recorded, the checkpoint remains immediately before the failed observation, and normal runs are blocked so the failed observation cannot be skipped. Unexpected ordinary application exceptions are also recorded as sanitized poison failures without storing raw exception messages. SQLAlchemy and database exceptions are infrastructure failures instead: the batch transaction rolls back, the exception propagates, no poison record is created, and handler effects and checkpoint changes are not committed. A handler that wants to classify a deterministic database condition as poison must catch the SQLAlchemy exception itself and raise `ProjectionHandlerError` with a safe code and message. Retry is explicit; failed checkpoints must match an active failure record, and inconsistent missing, resolved, tenant, observation, or sequence state halts processing with an invariant error rather than silently advancing. Pause and resume serialize through the same checkpoint row lock as runners, and concurrent registration of the same projector identity is idempotent. This PR adds the checkpoint and failure runtime only; no background worker exists yet.
+When a handler raises `ProjectionHandlerError`, Correlis treats it as an expected poison observation: the item savepoint rolls back, a durable sanitized projector failure is recorded, the checkpoint remains immediately before the failed observation, and normal runs are blocked so the failed observation cannot be skipped. Unexpected ordinary application exceptions are also recorded as sanitized poison failures without storing raw exception messages. SQLAlchemy and database exceptions are infrastructure failures instead: the batch transaction rolls back, the exception propagates, no poison record is created, and handler effects and checkpoint changes are not committed. A handler that wants to classify a deterministic database condition as poison must catch the SQLAlchemy exception itself and raise `ProjectionHandlerError` with a safe code and message. Retry is explicit; failed checkpoints must match an active failure record, and inconsistent missing, resolved, tenant, observation, or sequence state halts processing with an invariant error rather than silently advancing. Pause and resume serialize through the same checkpoint row lock as runners, and concurrent registration of the same projector identity is idempotent. No background worker exists yet; projectors run only through explicit `correlis-admin` commands.
 
 Inspect and control projector operational state with `correlis-admin`:
 
@@ -383,7 +407,7 @@ Correlation rulesets are resolved by immutable ruleset name and version. `correl
 
 ### Correlation derivation lineage storage
 
-Migration `0009_correlation_lineage` adds durable read-side lineage tables for future deterministic relationship derivations. `relationship_derivations` records the tenant, relationship projection version, derived relationship ID, trigger observation ID, trigger ingest sequence, correlation projection version, rule identity, confidence, reason code, and timestamps. `relationship_derivation_supports` stores only supporting relationship identities in the same tenant and relationship projection version, and `relationship_derivation_evidence` stores evidence IDs with `trigger` or `support` roles only.
+Migration `0009_correlation_lineage` adds durable read-side lineage tables for deterministic relationship derivations. `relationship_derivations` records the tenant, relationship projection version, derived relationship ID, trigger observation ID, trigger ingest sequence, correlation projection version, rule identity, confidence, reason code, and timestamps. `relationship_derivation_supports` stores only supporting relationship identities in the same tenant and relationship projection version, and `relationship_derivation_evidence` stores evidence IDs with `trigger` or `support` roles only.
 
 The correlation projection handler writes this lineage for every configured deterministic rule in the same transaction as relationship output and checkpoint advancement.
 
@@ -393,17 +417,8 @@ The correlation projection handler writes this lineage for every configured dete
 
 The evaluator remains side-effect free. Durable writes occur only when an operator explicitly configures a separate correlation projection and relationship graph for `correlis-sequence/3`. Versions 1 and 2 remain immutable and continue executing exactly their original rules.
 
-### Durable Attack Scene storage
+## Attack Scenes
 
-Attack Scene persistence is versioned and tenant-scoped. The operator-controlled projector consumes the read-only, sequence-bounded membership planner and writes scenes, graph membership, observation lineage, and automatic state transitions atomically with checkpoint advancement. Deterministic `COR-SEQ-001` relationships are separate roots whose immutable support lineage supplies vulnerability context; shared descendants can belong to multiple rooted scenes without merging them. `COR-SEQ-002` advances a scene to `confirmed`, while `COR-SEQ-003` extends its graph without another automatic transition. Automatic projection never produces or regresses `contained` or `closed`, and preserves existing operator-facing title, summary, and uncertainty. No public HTTP Attack Scene API exists, and no AI or heuristic clustering determines scene truth. The existing `SceneBuilder` remains an in-memory demo/compatibility path.
-
-Execute one bounded batch explicitly:
-
-```bash
-correlis-admin attack-scene-projection run \
-  --version 1 \
-  --limit 100
-```
 ### Attack Scene projection configuration
 
 `attack-scene-projection` is a reserved, configured projector. Each version binds exact
@@ -415,7 +430,44 @@ derivation lineage; lineage may place one relationship in several roots without 
 those scenes. Exploit establishes `observed`, compromise establishes `confirmed`, and
 lateral movement remains `confirmed`; `contained` and `closed` are never automatic.
 
+Register a configured version with the specialized CLI so the checkpoint and
+configuration are created atomically, then inspect it:
+
+```bash
+correlis-admin attack-scene-projection register \
+  --version 1 \
+  --entity-projection-version 1 \
+  --relationship-projection-version 1 \
+  --correlation-projection-version 1
+correlis-admin attack-scene-projection show --version 1
+correlis-admin attack-scene-projection policy --version 1
+```
+
 The `run` command executes one bounded batch using only stored component versions and policy configuration; it never starts upstream projectors automatically.
+
+### Read-only Attack Scene membership planning
+
+Attack Scene membership can be planned as a read-only snapshot bounded by durable ingest
+sequence. Under `correlis-root-chain/1`, deterministic `COR-SEQ-001` relationships are
+independent roots; direct derivation supports provide context, while `COR-SEQ-002` and
+`COR-SEQ-003` descendants join only through immutable derivation-support lineage. Shared
+descendants may belong to multiple scenes without merging roots. Entities come only from
+member endpoints and observations only from relationship-observation lineage. State advances
+deterministically from observed to confirmed. Planning writes no scene rows and uses no AI,
+heuristic clustering, or event-time windows.
+
+### Durable Attack Scene storage
+
+Attack Scene persistence is versioned and tenant-scoped. The operator-controlled projector consumes the read-only, sequence-bounded membership planner and writes scenes, graph membership, observation lineage, and automatic state transitions atomically with checkpoint advancement. Deterministic `COR-SEQ-001` relationships are separate roots whose immutable support lineage supplies vulnerability context; shared descendants can belong to multiple rooted scenes without merging them. `COR-SEQ-002` advances a scene to `confirmed`, while `COR-SEQ-003` extends its graph without another automatic transition. Automatic projection never produces or regresses `contained` or `closed`, and preserves existing operator-facing title, summary, and uncertainty. No public HTTP Attack Scene API exists, and no AI or heuristic clustering determines scene truth. The existing `SceneBuilder` remains an in-memory demo/compatibility path.
+
+Run the upstream entity, relationship, and correlation projections first, then
+execute one bounded batch explicitly:
+
+```bash
+correlis-admin attack-scene-projection run \
+  --version 1 \
+  --limit 100
+```
 
 ### Read-only Attack Scene administration
 
@@ -446,14 +498,3 @@ manifests. Relationship and entity details remain available through their existi
 commands. Persistent Attack Scenes are not exposed through HTTP: collector credentials are
 not analyst/operator authorization. A future change will introduce a separate tenant-scoped
 operator authorization boundary before HTTP scene endpoints are added.
-
-### Read-only Attack Scene membership planning
-
-Attack Scene membership can be planned as a read-only snapshot bounded by durable ingest
-sequence. Under `correlis-root-chain/1`, deterministic `COR-SEQ-001` relationships are
-independent roots; direct derivation supports provide context, while `COR-SEQ-002` and
-`COR-SEQ-003` descendants join only through immutable derivation-support lineage. Shared
-descendants may belong to multiple scenes without merging roots. Entities come only from
-member endpoints and observations only from relationship-observation lineage. State advances
-deterministically from observed to confirmed. Planning writes no scene rows and uses no AI,
-heuristic clustering, or event-time windows.

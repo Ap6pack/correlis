@@ -34,6 +34,23 @@ Query and subscription API
       +-----> Optional AI analyst service
 ```
 
+## Current implementation status
+
+The target architecture above is the destination, not the current deployment. Today:
+
+- **Implemented:** collector authentication; validated single and batch ingestion into an
+  immutable PostgreSQL observation and evidence-reference store; a durable global ingest
+  sequence; collector-scoped readback and server-sent-event streaming; versioned entity,
+  relationship, correlation (`COR-SEQ-001` to `COR-SEQ-003`), and Attack Scene
+  projections with lineage.
+- **Operator-run only:** every projector runs as an explicit bounded `correlis-admin`
+  batch; there is no background worker or scheduler. The durable stream is the
+  PostgreSQL ingest sequence; no external broker is used.
+- **Not yet built:** raw evidence-content storage, analyst/operator authorization,
+  HTTP query APIs over projections, entity resolution, analyst-driven scene state
+  transitions, case/export integrations, the optional AI analyst service, and the
+  Attack Scene web application.
+
 ## Core components
 
 ### Schema package
@@ -145,7 +162,7 @@ They are scale decisions, not credibility signals.
 
 ## Durable observation store
 
-`correlis-store` is the initial implementation of the durable normalized-observation and evidence-reference repository. It persists canonical `correlis-schema` observation and evidence-reference payloads with tenant-qualified identifiers, immutable payload hashes, and observation-to-evidence associations. PostgreSQL migrations and repository behavior are tested in CI in addition to fast SQLite unit coverage. Immutable writes include single-retry resolution for expected concurrent uniqueness races: after rollback, the repository compares canonical payload hashes to return an idempotent existing write, reuse identical evidence, or raise an immutable-record conflict. Unexpected database integrity failures remain visible after the bounded retry. The API, replay service, projections, incidents, and raw evidence-content storage remain outside this persistence foundation.
+`correlis-store` is the initial implementation of the durable normalized-observation and evidence-reference repository. It persists canonical `correlis-schema` observation and evidence-reference payloads with tenant-qualified identifiers, immutable payload hashes, and observation-to-evidence associations. PostgreSQL migrations and repository behavior are tested in CI in addition to fast SQLite unit coverage. Immutable writes include single-retry resolution for expected concurrent uniqueness races: after rollback, the repository compares canonical payload hashes to return an idempotent existing write, reuse identical evidence, or raise an immutable-record conflict. Unexpected database integrity failures remain visible after the bounded retry. Projections build on this store through the durable ingest sequence. Scenario replay, incidents, and raw evidence-content storage remain outside it.
 
 ## API lifecycle and health
 
@@ -161,7 +178,7 @@ Liveness and readiness are separate. `/health` and `/health/live` only indicate 
 
 Collectors are operational service identities, separate from ontology entities, analyst identities, users, observations, incident actors, or authorization roles. Collector tokens use `correlis_v1.<credential_id>.<secret>`: the credential ID selects stored metadata while the secret is verified with HMAC-SHA-256 using a server-held `CORRELIS_CREDENTIAL_PEPPER`. The complete token and plaintext secret are returned only during issuance and are not persisted.
 
-Successful authentication produces the trusted tenant context for future ingest routes: tenant ID and source come from the collector record, not request bodies or tenant override headers. Authentication appends operational audit events for both successful and rejected attempts. These audit events are not cyber observations. Collector and credential administration remains offline through `correlis-admin` until user authorization exists.
+Successful authentication produces the trusted tenant context for ingestion, readback, and stream routes: tenant ID and source come from the collector record, not request bodies or tenant override headers. Authentication appends operational audit events for both successful and rejected attempts. These audit events are not cyber observations. Collector and credential administration remains offline through `correlis-admin` until user authorization exists.
 
 ## Authenticated observation ingestion boundary
 
@@ -169,7 +186,7 @@ Authenticated ingestion accepts one canonical observation or a bounded batch onl
 
 Ingestion validation order is intentionally fail-closed: authenticate the collector, resolve the shared request ID, validate request schema, enforce tenant and source scope, validate direct relationships against the active ontology, and then persist through the immutable observation store. Immutable persistence keeps `ingest_time` as canonical normalized-observation data and uses the database `inserted_at` as platform storage time.
 
-Single ingestion returns deterministic `created`, `existing`, or sanitized immutable-conflict responses. Batch ingestion prevalidates every item before any write, then commits each item independently in input order. Independent commits allow one immutable conflict to be reported while later valid items are still processed; complete batch retries are safe because previously committed identical observations return `existing`. Durable processing order, queues, projectors, and persistent Attack Scene construction remain future work and are not part of ingestion.
+Single ingestion returns deterministic `created`, `existing`, or sanitized immutable-conflict responses. Batch ingestion prevalidates every item before any write, then commits each item independently in input order. Independent commits allow one immutable conflict to be reported while later valid items are still processed; complete batch retries are safe because previously committed identical observations return `existing`. Ingestion assigns each committed observation its durable ingest sequence but does not run projectors; entity, relationship, correlation, and Attack Scene projection are separate operator-run batches.
 
 A request-correlation middleware resolves one safe request ID for HTTP requests and returns it in `X-Request-ID`. Collector authentication audit records, ingestion response bodies, and ingestion logs use that same ID while avoiding authorization headers, tokens, evidence locators, evidence metadata, entity attributes, and request bodies.
 
@@ -179,11 +196,11 @@ The collector readback API exposes immutable observation and evidence-reference 
 
 Operational read queries apply tenant and source predicates in SQL. Direct observation lookup filters by tenant ID, source, and observation ID in the database query, and list queries always filter by tenant ID and source before applying optional event-time, event-class, severity, sensor, cursor, or limit constraints. Evidence lookup is authorized through the observation-evidence association: an evidence reference is visible only when it is linked to at least one observation in the collector's tenant and source.
 
-Observation browsing uses deterministic keyset pagination ordered by `event_time DESC, observation_id DESC`. The continuation cursor compares both event time and observation ID, avoiding offset pagination and preventing skipped or duplicated records when many observations share the same event timestamp. This is event-time browsing over the immutable observation view; durable processing-order sequences remain future work and require a separate cursor model.
+Observation browsing uses deterministic keyset pagination ordered by `event_time DESC, observation_id DESC`. The continuation cursor compares both event time and observation ID, avoiding offset pagination and preventing skipped or duplicated records when many observations share the same event timestamp. This is event-time browsing over the immutable observation view; durable processing order uses the separate ingest sequence and encrypted stream cursors described below.
 
 ## Durable observation stream boundary
 
-Correlis assigns each committed observation a global ingest sequence as an internal processing boundary for future replay consumers, live-stream clients, and projector checkpoints. The sequence is allocated by atomically incrementing a singleton `observation_ingest_sequence_state` row inside the same transaction that persists the observation, evidence references, evidence associations, and `observation_ingest_entries` mapping.
+Correlis assigns each committed observation a global ingest sequence as an internal processing boundary for replay consumers, live-stream clients, and projector checkpoints. The sequence is allocated by atomically incrementing a singleton `observation_ingest_sequence_state` row inside the same transaction that persists the observation, evidence references, evidence associations, and `observation_ingest_entries` mapping.
 
 A normal database sequence is insufficient for commit-safe polling because it can hand out values in one order while transactions commit in another. A consumer that observes a later committed value could advance past an earlier value that is still uncommitted. The singleton allocator row remains locked until the observation transaction commits or rolls back, so later allocations wait and cannot commit ahead of lower allocated observations.
 
@@ -263,7 +280,7 @@ Correlation output, trigger observation lineage, aggregate relationship evidence
 
 ## Correlation derivation lineage storage
 
-The store now has durable correlation derivation lineage tables for deterministic relationships produced by a future correlation projector. The schema isolates lineage by tenant, relationship projection version, relationship ID, and trigger observation identity. Supporting relationships are referenced by relationship ID only and must exist in the same tenant and relationship projection version. Evidence lineage stores only evidence IDs and the role that evidence played (`trigger` or `support`); it does not expose locators, raw observation payloads, metadata, or evidence bytes through relationship lineage reads.
+The store now has durable correlation derivation lineage tables for deterministic relationships produced by the correlation projector. The schema isolates lineage by tenant, relationship projection version, relationship ID, and trigger observation identity. Supporting relationships are referenced by relationship ID only and must exist in the same tenant and relationship projection version. Evidence lineage stores only evidence IDs and the role that evidence played (`trigger` or `support`); it does not expose locators, raw observation payloads, metadata, or evidence bytes through relationship lineage reads.
 
 The correlation projector writes this lineage for configured deterministic rules atomically with deterministic relationship output and checkpoint advancement.
 
@@ -273,19 +290,6 @@ The correlation package includes a pure evaluator for `COR-SEQ-003`, which corre
 
 The evaluator is intentionally side-effect free and returns an immutable candidate or `None`. `correlis-sequence/3` registers it in fixed durable dispatch; the correlation projector then persists valid candidates and lineage atomically. Active ruleset versions 1 and 2 remain unchanged and continue to execute only their original rules.
 
-## Durable Attack Scene read model
-
-The durable Attack Scene tables form a tenant- and projection-version-scoped operational read model over the persistent ontology graph. The operator-controlled projector persists the read-only, sequence-bounded planner output in the same transaction as checkpoint advancement. `COR-SEQ-001` deterministically roots separate scenes and immutable root support supplies vulnerability context. `COR-SEQ-002` advances state to `confirmed`; `COR-SEQ-003` extends membership without another automatic transition. Shared descendants can occur in multiple scenes without merging roots. Existing operator title, summary, and uncertainty are preserved, and `contained`/`closed` are neither automatically produced nor regressed. Run one bounded batch with `correlis-admin attack-scene-projection run --version 1 --limit 100`. There is no public HTTP Attack Scene API; neither `SceneBuilder`, AI, heuristic clustering, nor independent relationship discovery participates in durable scene truth.
-
-The `correlis-admin attack-scenes list`, `show`, and `lineage` commands provide the
-read-only operator inspection boundary. All require explicit tenant and scene projection
-versions; list traversal is deterministic `scene_id` keyset pagination. Lineage exposes
-membership identifiers and ordered state transitions without hydrating raw observations,
-evidence, or entity attributes. Operators can follow entity and relationship identifiers
-through the existing dedicated admin commands. These reads neither execute projections nor
-touch checkpoints. Persistent scene HTTP routes remain intentionally absent because
-collector credentials are not analyst/operator authorization; a future HTTP surface requires
-a separate tenant-scoped operator authorization boundary.
 ## Durable Attack Scene policy foundation
 
 The reserved `attack-scene-projection` configuration pins an entity graph, relationship
@@ -311,3 +315,17 @@ rooted scenes; roots are never implicitly merged. Endpoint entities and bounded
 relationship-observation lineage define membership, and automatic state progression is only
 observed to confirmed. The planner persists nothing and uses no AI, inferred edges, heuristic
 clustering, or event-time windows.
+
+## Durable Attack Scene read model
+
+The durable Attack Scene tables form a tenant- and projection-version-scoped operational read model over the persistent ontology graph. The operator-controlled projector persists the read-only, sequence-bounded planner output in the same transaction as checkpoint advancement. `COR-SEQ-001` deterministically roots separate scenes and immutable root support supplies vulnerability context. `COR-SEQ-002` advances state to `confirmed`; `COR-SEQ-003` extends membership without another automatic transition. Shared descendants can occur in multiple scenes without merging roots. Existing operator title, summary, and uncertainty are preserved, and `contained`/`closed` are neither automatically produced nor regressed. Run one bounded batch with `correlis-admin attack-scene-projection run --version 1 --limit 100`. There is no public HTTP Attack Scene API; neither `SceneBuilder`, AI, heuristic clustering, nor independent relationship discovery participates in durable scene truth.
+
+The `correlis-admin attack-scenes list`, `show`, and `lineage` commands provide the
+read-only operator inspection boundary. All require explicit tenant and scene projection
+versions; list traversal is deterministic `scene_id` keyset pagination. Lineage exposes
+membership identifiers and ordered state transitions without hydrating raw observations,
+evidence, or entity attributes. Operators can follow entity and relationship identifiers
+through the existing dedicated admin commands. These reads neither execute projections nor
+touch checkpoints. Persistent scene HTTP routes remain intentionally absent because
+collector credentials are not analyst/operator authorization; a future HTTP surface requires
+a separate tenant-scoped operator authorization boundary.

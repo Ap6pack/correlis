@@ -176,7 +176,7 @@ Credential metadata keyed by `credential_id` with a composite reference to the o
 
 ### `collector_auth_events`
 
-Append-only operational authentication audit records for successful and rejected collector authentication. Audit identifiers may be null for malformed or unknown credentials and events store request metadata only, never authorization headers, complete tokens, plaintext secrets, digests, or request bodies. These records are not canonical cyber observations in this PR.
+Append-only operational authentication audit records for successful and rejected collector authentication. Audit identifiers may be null for malformed or unknown credentials and events store request metadata only, never authorization headers, complete tokens, plaintext secrets, digests, or request bodies. These records are operational audit data, not canonical cyber observations.
 
 ## Ingestion data-model notes
 
@@ -248,40 +248,27 @@ Migration `0006_relationship_projection` adds `relationships`, `relationship_obs
 
 `relationships` stores the typed operational edge: deterministic relationship ID, provenance, optional deterministic `rule_id` and `rule_version`, relationship type, source/target entity IDs, source/target entity types, ontology name/version, confidence, first/last seen times, first/last ingest sequences, and create/update timestamps. Identity uses tenant, source ID, relationship type, target ID, provenance, and optional rule ID; direct observed observations use `direct`, and the shared 32-character relationship-ID algorithm remains unchanged. Persistent storage currently allows exactly observed and deterministic provenance. Observed rows must have no rule identity. Deterministic rows must have nonblank rule ID and rule version. Observed edges are unique by directed endpoints and type; deterministic edges are unique by directed endpoints, type, and rule ID, allowing separate deterministic rules to produce the same directed edge. Aggregation keeps min/max event-time and sequence bounds and the maximum observed confidence.
 
-`relationship_observations` stores one idempotent lineage row per relationship and source observation. `relationship_evidence` stores aggregate evidence lineage by evidence ID, not raw evidence bytes or fetched locators. Relationship inspection supports provenance and rule-ID filtering. Migration `0007_deterministic_relationships` adds deterministic storage only: no correlation engine exists yet, no deterministic relationships are generated automatically, and future PR #18 will add the correlation projector and first rule. Downgrading from `0007` removes deterministic relationship rows and lineage, restores the observed-only schema, and preserves observed rows and observed lineage.
+`relationship_observations` stores one idempotent lineage row per relationship and source observation. `relationship_evidence` stores aggregate evidence lineage by evidence ID, not raw evidence bytes or fetched locators. Relationship inspection supports provenance and rule-ID filtering. Migration `0007_deterministic_relationships` adds deterministic relationship storage; deterministic rows are written only by the correlation projector. Downgrading from `0007` removes deterministic relationship rows and lineage, restores the observed-only schema, and preserves observed rows and observed lineage.
 
 ## Correlation projection configuration
 
 `correlation_projection_configs` stores durable configuration for the reserved `correlation-projection` projector. The table is keyed by `(projector_name, projection_version)` and references the matching projector checkpoint, so every stored configuration has a checkpoint. It also references `(relationship_projector_name, relationship_projection_version)` in `projector_checkpoints`, requiring the source `relationship-projection` graph version to exist before correlation configuration can be registered.
 
-The configuration records the ruleset name and version, the immutable rule manifest JSON, its SHA-256 hash, and ontology metadata. The built-in manifest currently contains only `COR-SEQ-001` and is deterministic; it contains no timestamps, source code, environment values, executable content, or generated AI output. No deterministic relationships, derivation tables, evidence lineage rows, incidents, attack scenes, or historical graph query data are created by this configuration table.
+The configuration records the ruleset name and version, the immutable rule manifest JSON, its SHA-256 hash, and ontology metadata. Built-in rulesets are immutable: `correlis-sequence/1` contains `COR-SEQ-001`, `correlis-sequence/2` adds `COR-SEQ-002`, and `correlis-sequence/3` adds `COR-SEQ-003`, in evaluation order. Each stored configuration binds exactly one ruleset version and never upgrades automatically. Manifests are deterministic and contain no timestamps, source code, environment values, executable content, or generated AI output. The configuration table itself stores no relationships, lineage, or scenes; the correlation projector writes those.
 
 ## Correlation derivation lineage
 
-Migration `0009_correlation_lineage` introduces three tables for future deterministic relationship provenance while preserving existing relationship, observation, evidence, correlation configuration, checkpoint, and sequence data on downgrade.
+Migration `0009_correlation_lineage` introduces three tables for deterministic relationship provenance while preserving existing relationship, observation, evidence, correlation configuration, checkpoint, and sequence data on downgrade.
 
 * `relationship_derivations` is keyed by `(relationship_projection_version, tenant_id, relationship_id, trigger_observation_id)`. It references the derived relationship, the trigger observation, the trigger ingest sequence, and the reserved `correlation-projection` configuration version. Rule IDs, rule versions, and reason codes must be nonblank, trigger sequences must be positive, and confidence is constrained to `[0, 1]`.
 * `relationship_derivation_supports` is keyed by the derivation identity plus `support_relationship_id`. It references the derivation and the supporting relationship in the same tenant and relationship projection version, and forbids self-support. It intentionally does not duplicate supporting relationship details.
 * `relationship_derivation_evidence` is keyed by the derivation identity plus `(evidence_id, evidence_role)`. Roles are limited to `trigger` and `support`, so the same evidence ID may appear once in each role. The table references `evidence_refs` but stores no locators, metadata, raw evidence, or observation payloads.
 
-Relationship lineage reads now include immutable derivation, support, and evidence-role collections scoped by relationship projection version, tenant, and relationship ID. Observed relationships without derivations return empty derivation collections. No correlation execution exists yet, no deterministic relationships are generated by this PR, and the next PR will connect `COR-SEQ-001` to `ProjectionRunner`.
+Relationship lineage reads now include immutable derivation, support, and evidence-role collections scoped by relationship projection version, tenant, and relationship ID. Observed relationships without derivations return empty derivation collections. The correlation projector writes derivation, support, and evidence-role rows for every deterministic relationship it produces, in the same transaction as the relationship output and checkpoint advancement.
 
-### Durable Attack Scene storage
-
-`attack_scenes` stores current, versioned, tenant-scoped aggregate state. Its entity and relationship membership tables hold foreign-key references to the canonical projected graph and intentionally contain no copied attributes, evidence, endpoints, rule data, or derivation lineage. Observation membership is ordered by `(ingest_sequence, observation_id)`; event time records source chronology but is not a processing cursor. `attack_scene_state_transitions` is append-only and records actual state changes only. The operator-controlled scene projector persists planner output atomically with checkpoint advancement; there is no grouping heuristic or AI truth/state decision. The in-memory `SceneBuilder` remains a demo/compatibility representation, while durable correlation remains authoritative.
-
-Persistent rows can be inspected read-only with `correlis-admin attack-scenes list`,
-`show`, and `lineage`. Each query is explicitly tenant- and projection-version-scoped;
-listing orders by `scene_id` and uses keyset pagination. Lineage returns only scene,
-entity, relationship, observation-membership, and ordered state-transition contracts. It
-does not expand raw observation payloads, evidence locators or bytes, entity attributes,
-credentials, or manifests; existing entity and relationship admin commands provide their
-own detail surfaces. No persistent Attack Scene HTTP route exists. Collector credentials
-must not be interpreted as operator authorization, and HTTP exposure awaits a separate
-tenant-scoped operator authorization boundary.
 ## Attack Scene projection configuration
 
-`attack_scene_projection_configs` is an immutable per-projector-version binding to exact
+Migration `0011_attack_scene_config` adds `attack_scene_projection_configs`, an immutable per-projector-version binding to exact
 entity, relationship, and correlation projection versions and the stored manifest and
 SHA-256 of `correlis-root-chain/1`. Its checkpoint and configuration are registered
 atomically. Multiple scene versions may read the same source graph.
@@ -300,3 +287,21 @@ relationship-observation lineage, and deterministic observed/confirmed transitio
 are `COR-SEQ-001` derivations; direct root supports add context and `COR-SEQ-002` and
 `COR-SEQ-003` join through immutable support edges. Shared descendants do not merge root
 scenes. The projection handler persists planner output idempotently into all five Attack Scene tables, atomically with its checkpoint. Existing operator title, summary, and uncertainty are preserved. `contained` and `closed` are never automatically produced or regressed. Operators execute a bounded batch with `correlis-admin attack-scene-projection run --version 1 --limit 100`; no public HTTP API, AI inference, or heuristic clustering participates in scene truth.
+
+## Durable Attack Scene storage
+
+Migration `0010_attack_scene_storage` adds `attack_scenes`, `attack_scene_entities`,
+`attack_scene_relationships`, `attack_scene_observations`, and
+`attack_scene_state_transitions`.
+
+`attack_scenes` stores current, versioned, tenant-scoped aggregate state. Its entity and relationship membership tables hold foreign-key references to the canonical projected graph and intentionally contain no copied attributes, evidence, endpoints, rule data, or derivation lineage. Observation membership is ordered by `(ingest_sequence, observation_id)`; event time records source chronology but is not a processing cursor. `attack_scene_state_transitions` is append-only and records actual state changes only. The operator-controlled scene projector persists planner output atomically with checkpoint advancement; there is no grouping heuristic or AI truth/state decision. The in-memory `SceneBuilder` remains a demo/compatibility representation, while durable correlation remains authoritative.
+
+Persistent rows can be inspected read-only with `correlis-admin attack-scenes list`,
+`show`, and `lineage`. Each query is explicitly tenant- and projection-version-scoped;
+listing orders by `scene_id` and uses keyset pagination. Lineage returns only scene,
+entity, relationship, observation-membership, and ordered state-transition contracts. It
+does not expand raw observation payloads, evidence locators or bytes, entity attributes,
+credentials, or manifests; existing entity and relationship admin commands provide their
+own detail surfaces. No persistent Attack Scene HTTP route exists. Collector credentials
+must not be interpreted as operator authorization, and HTTP exposure awaits a separate
+tenant-scoped operator authorization boundary.
