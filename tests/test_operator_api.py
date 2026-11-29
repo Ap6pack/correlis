@@ -188,8 +188,12 @@ def test_operator_auth_reports_missing_pepper(tmp_path):
     assert response.json()["detail"]["code"] == "operator_authentication_not_configured"
 
 
-def _guard_roles(dependant: Dependant) -> set[OperatorRole]:
+def _guard_roles(dependant: Dependant, extra_dependencies=()) -> set[OperatorRole]:
     roles: set[OperatorRole] = set()
+    for call in [d.dependency for d in extra_dependencies]:
+        role = getattr(call, TENANT_GUARD_ATTRIBUTE, None)
+        if role is not None:
+            roles.add(role)
     for dep in dependant.dependencies:
         role = getattr(dep.call, TENANT_GUARD_ATTRIBUTE, None)
         if role is not None:
@@ -198,27 +202,74 @@ def _guard_roles(dependant: Dependant) -> set[OperatorRole]:
     return roles
 
 
+def _walk_routes(routes, inherited=()):
+    """Yield (path, dependant, include-level dependencies) for every API route.
+
+    FastAPI 0.165 wraps included routers in lazy ``_IncludedRouter`` objects whose
+    routes are not in ``app.routes``. ``_tenant_route_guards`` cross-checks this
+    walk against the public OpenAPI schema so internal changes cannot make the
+    guard test pass without checking anything.
+    """
+
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route.path, route.dependant, inherited
+        elif hasattr(route, "effective_candidates"):
+            deps = (*inherited, *route.include_context.dependencies)
+            for candidate in route.effective_candidates():
+                if hasattr(candidate, "effective_candidates"):
+                    yield from _walk_routes([candidate], deps)
+                elif isinstance(candidate.original_route, APIRoute):
+                    yield candidate.path, candidate.original_route.dependant, deps
+
+
+def _tenant_route_guards(app: FastAPI) -> dict[str, set[OperatorRole]]:
+    guards = {
+        path: _guard_roles(dependant, deps)
+        for path, dependant, deps in _walk_routes(app.routes)
+        if path.startswith(TENANT_PREFIX)
+    }
+    documented = {path for path in app.openapi()["paths"] if path.startswith(TENANT_PREFIX)}
+    assert documented <= set(guards), f"route walk missed: {sorted(documented - set(guards))}"
+    return guards
+
+
 def _unguarded_tenant_routes(app: FastAPI) -> list[str]:
-    return [
-        route.path
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        and route.path.startswith(TENANT_PREFIX)
-        and not _guard_roles(route.dependant)
-    ]
+    return sorted(path for path, roles in _tenant_route_guards(app).items() if not roles)
 
 
 def test_every_tenant_route_requires_a_tenant_role():
     app = create_app(_settings())
+    guards = _tenant_route_guards(app)
+    assert guards, "expected tenant-scoped routes to be registered"
     assert _unguarded_tenant_routes(app) == []
 
 
-def test_guard_detection_catches_unguarded_tenant_routes():
+def test_guard_detection_walks_included_routers():
     app = FastAPI()
     app.include_router(_probe_router())
+    leaky = APIRouter(prefix="/api/v1/tenants/{tenant_id}")
 
-    @app.get("/api/v1/tenants/{tenant_id}/leak")
+    @leaky.get("/leak")
     def leak(tenant_id: str) -> dict[str, str]:
         return {"tenant_id": tenant_id}
 
+    app.include_router(leaky)
+    guards = _tenant_route_guards(app)
+    assert guards["/api/v1/tenants/{tenant_id}/probe/viewer"] == {OperatorRole.VIEWER}
+    assert guards["/api/v1/tenants/{tenant_id}/probe/analyst"] == {OperatorRole.ANALYST}
     assert _unguarded_tenant_routes(app) == ["/api/v1/tenants/{tenant_id}/leak"]
+
+
+def test_guard_detection_accepts_router_level_dependencies():
+    app = FastAPI()
+    guarded = APIRouter(prefix="/api/v1/tenants/{tenant_id}")
+
+    @guarded.get("/router-guarded")
+    def router_guarded() -> dict[str, str]:
+        return {}
+
+    app.include_router(guarded, dependencies=[Depends(require_tenant_role(OperatorRole.ADMIN))])
+    assert _tenant_route_guards(app) == {
+        "/api/v1/tenants/{tenant_id}/router-guarded": {OperatorRole.ADMIN}
+    }
