@@ -1,0 +1,17 @@
+# Keep the build context to what the image needs, and never send secrets.
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/build
+.pytest_cache
+.ruff_cache
+.env
+.env.*
+!.env.example
+*.bundle
+docs
+tests
+scripts

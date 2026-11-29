@@ -196,6 +196,33 @@ curl \
   http://localhost:8080/api/v1/collectors/me
 ```
 
+## Run the stack in containers
+
+To run the API and projector worker in containers instead of on the host:
+
+```bash
+make local-setup   # if .env does not exist yet
+make app-up
+make demo          # optional: ingest the reference scenario
+docker compose logs -f worker
+make app-down
+```
+
+`make app-up` builds `correlis:local` and starts Compose's `app` profile: `migrate` applies
+migrations and exits, then `api` (port 8080) and `worker` start. The worker is started with
+`--wait-for-configuration`, so it logs that it is waiting until the Attack Scene projection is
+registered (for example by `make demo`) instead of exiting. Stop the host `make run` first,
+because both use port 8080, and stop any other PostgreSQL that uses port 5432.
+
+If the image build fails with TLS certificate errors behind an intercepting proxy, pass the
+proxy's CA bundle as an optional build secret; it is used only while installing packages and is
+not stored in the image:
+
+```bash
+docker build --secret id=pip_ca,src=/path/to/ca-bundle.crt -t correlis:local .
+docker compose --profile app up -d --no-build
+```
+
 ## Stop or reset local services
 
 Stop PostgreSQL while preserving its Docker volume:

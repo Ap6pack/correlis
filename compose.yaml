@@ -15,5 +15,67 @@ services:
       timeout: 5s
       retries: 10
 
+  # Application services run only with the "app" profile (`make app-up`), so
+  # `make db-up` keeps starting PostgreSQL alone for local development.
+  # Settings come from .env (created by `make local-setup`, including the
+  # credential pepper); the database URL is overridden to reach the postgres
+  # service on the Compose network.
+  migrate:
+    profiles: ["app"]
+    build: .
+    image: correlis:local
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CORRELIS_DATABASE_URL: postgresql+psycopg://correlis:correlis@postgres:5432/correlis
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    profiles: ["app"]
+    image: correlis:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CORRELIS_DATABASE_URL: postgresql+psycopg://correlis:correlis@postgres:5432/correlis
+      CORRELIS_SCENARIO_DIR: /app/scenarios
+      CORRELIS_ALEMBIC_CONFIG: /app/alembic.ini
+      CORRELIS_HOST: 0.0.0.0
+      CORRELIS_PORT: "8080"
+    ports:
+      - "${CORRELIS_PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    profiles: ["app"]
+    image: correlis:local
+    command:
+      - correlis-admin
+      - worker
+      - run
+      - --attack-scene-version
+      - "${CORRELIS_WORKER_SCENE_VERSION:-1}"
+      - --wait-for-configuration
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CORRELIS_DATABASE_URL: postgresql+psycopg://correlis:correlis@postgres:5432/correlis
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+
 volumes:
   correlis-postgres-data:

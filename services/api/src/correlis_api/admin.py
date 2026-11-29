@@ -31,6 +31,7 @@ from correlis_store import (
     ProjectionRepository,
     ProjectionRunner,
     ProjectionWorker,
+    ProjectorConfigurationError,
     ProjectorFailureStatus,
     ProjectorIdentity,
     RelationshipProjectionHandler,
@@ -90,22 +91,34 @@ def _run_worker(sf, args) -> int:
         level=getattr(logging, args.log_level),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    worker = ProjectionWorker.for_attack_scene_versions(
-        sf,
-        args.attack_scene_version,
-        batch_limit=args.limit,
-        idle_seconds=args.idle_seconds,
-    )
+    log = logging.getLogger("correlis.worker")
     stop = threading.Event()
     previous = {}
     if threading.current_thread() is threading.main_thread():
         for signum in (signal.SIGINT, signal.SIGTERM):
             previous[signum] = signal.signal(signum, lambda *_: stop.set())
+    cycles = 0
     try:
-        logging.getLogger("correlis.worker").info(
-            "worker started chains=%s limit=%d", args.attack_scene_version, args.limit
-        )
-        cycles = worker.run_forever(stop, max_cycles=args.max_cycles)
+        worker = None
+        waiting_logged = False
+        while worker is None and not stop.is_set():
+            try:
+                worker = ProjectionWorker.for_attack_scene_versions(
+                    sf,
+                    args.attack_scene_version,
+                    batch_limit=args.limit,
+                    idle_seconds=args.idle_seconds,
+                )
+            except ProjectorConfigurationError as exc:
+                if not args.wait_for_configuration:
+                    raise
+                if not waiting_logged:
+                    log.warning("waiting for projector configuration: %s", exc)
+                    waiting_logged = True
+                stop.wait(max(args.idle_seconds, 0.1))
+        if worker is not None:
+            log.info("worker started chains=%s limit=%d", args.attack_scene_version, args.limit)
+            cycles = worker.run_forever(stop, max_cycles=args.max_cycles)
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -191,6 +204,11 @@ def build_parser():
     x.add_argument("--idle-seconds", type=float, default=2.0)
     x.add_argument("--max-cycles", type=int, help="Stop after this many cycles (default: run).")
     x.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
+    x.add_argument(
+        "--wait-for-configuration",
+        action="store_true",
+        help="Wait for the Attack Scene projection to be registered instead of exiting.",
+    )
     pr = sub.add_parser("projectors").add_subparsers(dest="cmd", required=True)
     x = pr.add_parser("register")
     x.add_argument("--name", required=True)
