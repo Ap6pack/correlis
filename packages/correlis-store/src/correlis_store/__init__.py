@@ -167,6 +167,17 @@ from .operators import (
 )
 from .projection_repository import ProjectionRepository
 from .projection_runner import ProjectionRunner
+from .projection_worker import (
+    ChainStep,
+    CycleReport,
+    ProjectionWorker,
+    ProjectorConfigurationError,
+    StepReport,
+    StepStatus,
+    attack_scene_handler_for,
+    build_attack_scene_chain,
+    correlation_handler_for,
+)
 from .projections import (
     ProjectionHandler,
     ProjectionHandlerError,
@@ -347,6 +358,15 @@ __all__ = [
     "InvalidCredentialExpiration",
     "IssuedCollectorCredential",
     "SCENE_ACTION_TYPES",
+    "ChainStep",
+    "CycleReport",
+    "ProjectionWorker",
+    "ProjectorConfigurationError",
+    "StepReport",
+    "StepStatus",
+    "attack_scene_handler_for",
+    "build_attack_scene_chain",
+    "correlation_handler_for",
     "DISPUTED_STATUSES",
     "SceneReviewSummary",
     "get_scene_review_summaries",

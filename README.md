@@ -44,8 +44,8 @@ Not yet built:
   HTTP by granted operators.
 - Pruning disputed edges from correlation or Attack Scene membership; rejected and
   suppressed edges are reported on scenes but still participate.
-- A background worker or scheduler; every projector runs as an explicit,
-  bounded operator command.
+- Worker deployment packaging (a container or service unit); `correlis-admin worker run`
+  runs the projector chain continuously but is started by the operator.
 - Entity resolution and merging.
 - A user interface.
 
@@ -425,7 +425,7 @@ Projectors consume Correlis's durable global observation sequence as versioned s
 
 Projection handlers are database-only: projection writes and checkpoint advancement commit in the same SQLAlchemy transaction. Each projector version is protected by an exclusive checkpoint row lock while a bounded batch runs. The runner captures the observation high watermark at batch start, processes sequence entries in ingest-sequence order, and does not include observations that arrive after that boundary until a later run.
 
-When a handler raises `ProjectionHandlerError`, Correlis treats it as an expected poison observation: the item savepoint rolls back, a durable sanitized projector failure is recorded, the checkpoint remains immediately before the failed observation, and normal runs are blocked so the failed observation cannot be skipped. Unexpected ordinary application exceptions are also recorded as sanitized poison failures without storing raw exception messages. SQLAlchemy and database exceptions are infrastructure failures instead: the batch transaction rolls back, the exception propagates, no poison record is created, and handler effects and checkpoint changes are not committed. A handler that wants to classify a deterministic database condition as poison must catch the SQLAlchemy exception itself and raise `ProjectionHandlerError` with a safe code and message. Retry is explicit; failed checkpoints must match an active failure record, and inconsistent missing, resolved, tenant, observation, or sequence state halts processing with an invariant error rather than silently advancing. Pause and resume serialize through the same checkpoint row lock as runners, and concurrent registration of the same projector identity is idempotent. No background worker exists yet; projectors run only through explicit `correlis-admin` commands.
+When a handler raises `ProjectionHandlerError`, Correlis treats it as an expected poison observation: the item savepoint rolls back, a durable sanitized projector failure is recorded, the checkpoint remains immediately before the failed observation, and normal runs are blocked so the failed observation cannot be skipped. Unexpected ordinary application exceptions are also recorded as sanitized poison failures without storing raw exception messages. SQLAlchemy and database exceptions are infrastructure failures instead: the batch transaction rolls back, the exception propagates, no poison record is created, and handler effects and checkpoint changes are not committed. A handler that wants to classify a deterministic database condition as poison must catch the SQLAlchemy exception itself and raise `ProjectionHandlerError` with a safe code and message. Retry is explicit; failed checkpoints must match an active failure record, and inconsistent missing, resolved, tenant, observation, or sequence state halts processing with an invariant error rather than silently advancing. Pause and resume serialize through the same checkpoint row lock as runners, and concurrent registration of the same projector identity is idempotent. Projectors run through explicit `correlis-admin` batch commands or continuously through `correlis-admin worker run` (see [Projector worker](#projector-worker)).
 
 Inspect and control projector operational state with `correlis-admin`:
 
@@ -504,13 +504,48 @@ The stream preserves direct backpressure: there is no queue, producer task, brok
 
 Delivery remains at least once around reconnect boundaries. Stream cursors remain encrypted `ocs1.*` tokens scoped to the collector tenant, collector ID, and source, and raw global sequence values are not exposed in collector-facing payloads.
 
+## Projector worker
+
+`correlis-admin worker run` keeps the projector chain behind one or more Attack Scene projection
+versions current. Each Attack Scene configuration pins exact entity, relationship, and correlation
+versions, so the worker derives the whole chain from it:
+
+```bash
+correlis-admin worker run --attack-scene-version 1
+correlis-admin worker run --attack-scene-version 1 --attack-scene-version 2 --limit 200
+make worker CORRELIS_WORKER_SCENE_VERSION=1
+```
+
+Each cycle runs one bounded batch (`--limit`, default 100) of each projector in dependency order:
+entity, relationship, correlation, then Attack Scene. Projectors shared by several chains run once
+per cycle. The worker sleeps for `--idle-seconds` (default 2) only when a cycle processed nothing,
+and stops cleanly on `SIGINT` or `SIGTERM`. `--max-cycles` bounds a run.
+
+The worker uses the same transactional `ProjectionRunner` as the batch commands and adds no new
+semantics:
+
+- A step runs only when every upstream step in its chain reported `caught_up` in the same cycle,
+  so downstream projectors never run ahead of their inputs. If an observation arrives between the
+  upstream and downstream runs, the downstream batch rolls back as not ready and is retried on a
+  later cycle.
+- A poison failure, a blocked checkpoint, or a paused projector stops that chain's downstream
+  steps. The worker never retries a failed observation: resolve it with
+  `correlis-admin <projector> run --version <v> --retry-failed`, after which the worker continues.
+- A projector locked by another runner, such as a concurrent batch command, is skipped for the
+  cycle.
+- Progress is logged per projector to stderr; halted, paused, and busy states are logged once when
+  they change.
+
+Analyst scene actions take effect when the worker's Attack Scene step reaches them, which is
+usually within one idle interval.
+
 ## Persistent entity projection
 
 Correlis includes a persistent entity projection that consumes the durable observation sequence through the existing transactional `ProjectionRunner`. Entity identity is tenant-qualified and uses the submitted entity ID within an explicit projector version. Entity type is immutable for that identity, and a conflicting type stops the projector with a durable failure instead of merging or rewriting records.
 
 The projection stores a deterministic canonical entity key derived from entity type and submitted entity ID. First-seen and last-seen values use the source observation event time. Current label and attributes use the latest event time, with ingest sequence as a deterministic tie-breaker. Attribute snapshots are replaced completely rather than merged field by field so stale keys do not linger.
 
-Observation lineage and evidence lineage are retained for projected entities. Ontology identity keys produce exact identity-key claims for future entity-resolution work, but those claims do not automatically merge entities. Different entity-projector versions can coexist side by side and rebuild independently. No worker runs automatically, and no public entity API exists yet; operators run bounded local administrative commands explicitly.
+Observation lineage and evidence lineage are retained for projected entities. Ontology identity keys produce exact identity-key claims for future entity-resolution work, but those claims do not automatically merge entities. Different entity-projector versions can coexist side by side and rebuild independently. Operators run bounded batches with the commands below or let `correlis-admin worker run` keep the projection current; granted operators can read entities over HTTP.
 
 ```bash
 correlis-admin entity-projection register --version 1
@@ -537,7 +572,7 @@ correlis-admin entities lineage \
 
 Correlis includes an operator-run, durable `relationship-projection` projector for explicit relationships already present in canonical observations. It materializes only observations where `relationship` and `object` are both present; all persisted edges are `observed`, direct-evidence relationships with no rule ID. The projector consumes the same global observation ingest sequence as other projectors through `ProjectionRunner`, is scoped by tenant and projector version, and stores source/target entity IDs and types without requiring the entity projector to be registered or caught up first.
 
-Relationship IDs are deterministic SHA-256-derived 32-character IDs over tenant, source ID, relationship type, target ID, provenance, and rule ID (`direct` for direct observations). The shared 32-character relationship-ID algorithm is unchanged. Persistent relationship storage now accepts only `observed` and `deterministic` provenance: observed rows must not have rule identity, while deterministic rows require nonblank `rule_id` and `rule_version`. Observed edges remain unique by directed endpoints and type; deterministic edges are unique by directed endpoints, type, and rule ID, so separate deterministic rules may produce the same directed edge. Aggregation is order-independent: first/last seen and first/last ingest sequence use min/max bounds, while confidence keeps the maximum observed confidence. Observation lineage and aggregate evidence lineage are retained for inspection. No entity merging, background worker, or public relationship HTTP API is introduced.
+Relationship IDs are deterministic SHA-256-derived 32-character IDs over tenant, source ID, relationship type, target ID, provenance, and rule ID (`direct` for direct observations). The shared 32-character relationship-ID algorithm is unchanged. Persistent relationship storage now accepts only `observed` and `deterministic` provenance: observed rows must not have rule identity, while deterministic rows require nonblank `rule_id` and `rule_version`. Observed edges remain unique by directed endpoints and type; deterministic edges are unique by directed endpoints, type, and rule ID, so separate deterministic rules may produce the same directed edge. Aggregation is order-independent: first/last seen and first/last ingest sequence use min/max bounds, while confidence keeps the maximum observed confidence. Observation lineage and aggregate evidence lineage are retained for inspection. No entity merging is introduced; relationships are readable over HTTP and the projector can run under `correlis-admin worker run`.
 
 CLI examples:
 
@@ -581,7 +616,7 @@ correlis-admin correlation-projection run \
 
 Correlation rulesets are resolved by immutable ruleset name and version. `correlis-sequence/1` contains only `COR-SEQ-001`, `correlis-sequence/2` contains `COR-SEQ-001` followed by `COR-SEQ-002`, and `correlis-sequence/3` adds `COR-SEQ-003` after those rules. The stored correlation configuration is authoritative: the rules and run commands load the configured relationship graph version, resolve the exact stored ruleset identity, and verify the stored ruleset manifest and hash before executing. Stored configurations never automatically upgrade; new rules require a new ruleset version, and operators can register a new correlation projection version with a new relationship graph version for that ruleset. The relationship projection checkpoint must already be caught up through each trigger ingest sequence; correlation does not run, wait for, or repair the relationship projector automatically.
 
-`correlis-sequence/1` executes only `COR-SEQ-001` (`Exploit against known vulnerability`) through the durable correlation projector. It derives deterministic `exploited` relationships from exploit attempts against entities with prior observed `has_vulnerability` support in the configured relationship graph. Historical support is bounded by durable ingest sequence, not event time or aggregate latest relationship state, so future relationship state cannot affect an earlier trigger. `correlis-sequence/2` executes `COR-SEQ-001` and then `COR-SEQ-002` in immutable manifest evaluation order, producing the durable chain from `has_vulnerability`, to deterministic `exploited`, to deterministic `compromised`. `correlis-sequence/3` executes all three rules and derives deterministic `moved_laterally_to` relationships for authentication from a previously compromised source. `COR-SEQ-002` and `COR-SEQ-003` use strict ingest-sequence-bounded relationship lineage, including observed or deterministic support of the required type. New rulesets require separate correlation projection versions and separate relationship projection versions; stored configurations never automatically upgrade. The projector persists deterministic relationship output, trigger observation lineage, aggregate evidence, derivation records, supporting relationship IDs, and trigger/support evidence roles atomically with correlation checkpoint advancement for every candidate returned by the configured immutable ruleset. Correlis still has no background correlation worker, scheduler, queue, public correlation API, dynamic rule loading, AI rule generation, incident persistence, or Attack Scene persistence.
+`correlis-sequence/1` executes only `COR-SEQ-001` (`Exploit against known vulnerability`) through the durable correlation projector. It derives deterministic `exploited` relationships from exploit attempts against entities with prior observed `has_vulnerability` support in the configured relationship graph. Historical support is bounded by durable ingest sequence, not event time or aggregate latest relationship state, so future relationship state cannot affect an earlier trigger. `correlis-sequence/2` executes `COR-SEQ-001` and then `COR-SEQ-002` in immutable manifest evaluation order, producing the durable chain from `has_vulnerability`, to deterministic `exploited`, to deterministic `compromised`. `correlis-sequence/3` executes all three rules and derives deterministic `moved_laterally_to` relationships for authentication from a previously compromised source. `COR-SEQ-002` and `COR-SEQ-003` use strict ingest-sequence-bounded relationship lineage, including observed or deterministic support of the required type. New rulesets require separate correlation projection versions and separate relationship projection versions; stored configurations never automatically upgrade. The projector persists deterministic relationship output, trigger observation lineage, aggregate evidence, derivation records, supporting relationship IDs, and trigger/support evidence roles atomically with correlation checkpoint advancement for every candidate returned by the configured immutable ruleset. Correlis has no queue, public correlation API, dynamic rule loading, or AI rule generation; correlation runs as explicit batches or under `correlis-admin worker run`.
 
 ### Correlation derivation lineage storage
 

@@ -3,8 +3,11 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import logging
 import os
+import signal
 import sys
+import threading
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -17,11 +20,9 @@ from correlis_store import (
     BUILTIN_CORRELATION_RULESET_NAME,
     BUILTIN_CORRELATION_RULESET_VERSION,
     CORRELATION_PROJECTOR_NAME,
-    AttackSceneProjectionHandler,
     AttackSceneProjectionRepository,
     AttackSceneRepository,
     CollectorRepository,
-    CorrelationProjectionHandler,
     CorrelationRepository,
     EntityProjectionHandler,
     EntityRepository,
@@ -29,11 +30,14 @@ from correlis_store import (
     OperatorRole,
     ProjectionRepository,
     ProjectionRunner,
+    ProjectionWorker,
     ProjectorFailureStatus,
     ProjectorIdentity,
     RelationshipProjectionHandler,
     RelationshipRepository,
+    attack_scene_handler_for,
     attack_scene_projector_identity,
+    correlation_handler_for,
     correlation_projector_identity,
     create_database_engine,
     create_session_factory,
@@ -78,6 +82,35 @@ def _default_granted_by() -> str:
     except Exception:
         user = "unknown"
     return f"correlis-admin:{user}"[:128]
+
+
+def _run_worker(sf, args) -> int:
+    logging.basicConfig(
+        stream=sys.stderr,
+        level=getattr(logging, args.log_level),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    worker = ProjectionWorker.for_attack_scene_versions(
+        sf,
+        args.attack_scene_version,
+        batch_limit=args.limit,
+        idle_seconds=args.idle_seconds,
+    )
+    stop = threading.Event()
+    previous = {}
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.signal(signum, lambda *_: stop.set())
+    try:
+        logging.getLogger("correlis.worker").info(
+            "worker started chains=%s limit=%d", args.attack_scene_version, args.limit
+        )
+        cycles = worker.run_forever(stop, max_cycles=args.max_cycles)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    print(json.dumps({"cycles": cycles, "stopped": stop.is_set()}, sort_keys=True))
+    return 0
 
 
 def build_parser():
@@ -146,6 +179,18 @@ def build_parser():
     x.add_argument("--operator-id")
     x.add_argument("--tenant-id")
     x.add_argument("--limit", type=int, default=100)
+    wk = sub.add_parser("worker").add_subparsers(dest="cmd", required=True)
+    x = wk.add_parser("run")
+    x.add_argument(
+        "--attack-scene-version",
+        action="append",
+        required=True,
+        help="Attack Scene projection version whose projector chain to run; repeatable.",
+    )
+    x.add_argument("--limit", type=int, default=100, help="Batch size per projector per cycle.")
+    x.add_argument("--idle-seconds", type=float, default=2.0)
+    x.add_argument("--max-cycles", type=int, help="Stop after this many cycles (default: run).")
+    x.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     pr = sub.add_parser("projectors").add_subparsers(dest="cmd", required=True)
     x = pr.add_parser("register")
     x.add_argument("--name", required=True)
@@ -374,6 +419,8 @@ def main(argv=None) -> int:
             out = operators.list_auth_events(
                 operator_id=args.operator_id, tenant_id=args.tenant_id, limit=args.limit
             )
+        elif args.group == "worker" and args.cmd == "run":
+            return _run_worker(sf, args)
         elif args.group == "projectors" and args.cmd == "register":
             if args.name == CORRELATION_PROJECTOR_NAME:
                 raise RuntimeError(
@@ -444,15 +491,7 @@ def main(argv=None) -> int:
             config = attack_scene_projections.get_projection_config(args.version)
             if config is None:
                 raise RuntimeError("attack scene projection configuration not found")
-            policy = resolve_attack_scene_policy(config.policy_name, config.policy_version)
-            if (
-                config.policy_manifest_sha256 != policy.manifest_sha256()
-                or config.policy_manifest != policy.manifest
-            ):
-                raise RuntimeError(
-                    "stored attack scene policy manifest does not match built-in catalog"
-                )
-            handler = AttackSceneProjectionHandler(config=config)
+            handler = attack_scene_handler_for(config)
             out = ProjectionRunner(sf).run_batch(
                 handler.projector_identity,
                 handler,
@@ -486,21 +525,7 @@ def main(argv=None) -> int:
             config = correlations.get_projection_config(args.version)
             if config is None:
                 raise RuntimeError("correlation projection configuration not found")
-            rule_registry = resolve_correlation_rule_registry(
-                config.ruleset_name, config.ruleset_version
-            )
-            if (
-                config.rule_manifest_sha256 != rule_registry.manifest_sha256()
-                or config.rule_manifest != rule_registry.manifest()
-            ):
-                raise RuntimeError(
-                    "stored correlation rule manifest does not match built-in registry"
-                )
-            handler = CorrelationProjectionHandler(
-                projection_version=args.version,
-                relationship_projection_version=config.relationship_projection_version,
-                rule_registry=rule_registry,
-            )
+            handler = correlation_handler_for(config)
             out = ProjectionRunner(sf).run_batch(
                 handler.projector_identity,
                 handler,

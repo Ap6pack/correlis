@@ -43,9 +43,10 @@ The target architecture above is the destination, not the current deployment. To
   sequence; collector-scoped readback and server-sent-event streaming; versioned entity,
   relationship, correlation (`COR-SEQ-001` to `COR-SEQ-003`), and Attack Scene
   projections with lineage.
-- **Operator-run only:** every projector runs as an explicit bounded `correlis-admin`
-  batch; there is no background worker or scheduler. The durable stream is the
-  PostgreSQL ingest sequence; no external broker is used.
+- **Projector execution:** projectors run as explicit bounded `correlis-admin`
+  batches or continuously under `correlis-admin worker run`, which drives the
+  entity, relationship, correlation, and Attack Scene chain in dependency order.
+  The durable stream is the PostgreSQL ingest sequence; no external broker is used.
 - **Operator access:** operators are a separate principal from collectors, with
   per-tenant `viewer`/`analyst`/`admin` grants. Granted operators read Attack Scenes,
   entities, and relationships (with review status)
@@ -220,7 +221,7 @@ A `ProjectionRunner` owns one bounded outer SQLAlchemy transaction per batch. At
 
 Each observation handler runs inside a per-item savepoint using the runner-owned session. On success, handler database effects, failure resolution, and checkpoint advancement remain in the same outer transaction. On handler failure, only the current savepoint is rolled back; successful earlier items in the same batch may still commit with their checkpoint advancement, while the failing sequence is recorded as an active poison-observation failure and later observations are not processed.
 
-Normal runs are blocked while an active failure exists. Retry must be explicit and attempts the failed sequence; success requires the matching active failure record, resolves it, and retains the failure history. Missing, resolved, mismatched, or otherwise inconsistent failure state raises `ProjectionInvariantError` before handler execution rather than silently advancing. `ProjectionHandlerError` is the contract for an expected poison observation, while unexpected ordinary application exceptions are stored only as sanitized poison failures. SQLAlchemy and database exceptions are infrastructure failures: they roll back the batch, propagate to the caller, and do not create poison records or commit projection effects. Handlers may deliberately translate a deterministic database condition into `ProjectionHandlerError` when that condition is safe to classify as poison. Pause and resume acquire the same checkpoint `FOR UPDATE NOWAIT` row lock as runners, so lifecycle changes cannot overwrite active or newly failed runner state. Projector registration is safe under concurrent identical requests and does not reset existing checkpoints. There is no skip, manual resolve, rewind, or reset semantic in this runtime. Handlers must not perform external side effects, open independent projection transactions, commit, roll back, close the session, or mutate immutable observations. Future workers may schedule calls into this runtime, but no worker is started automatically yet.
+Normal runs are blocked while an active failure exists. Retry must be explicit and attempts the failed sequence; success requires the matching active failure record, resolves it, and retains the failure history. Missing, resolved, mismatched, or otherwise inconsistent failure state raises `ProjectionInvariantError` before handler execution rather than silently advancing. `ProjectionHandlerError` is the contract for an expected poison observation, while unexpected ordinary application exceptions are stored only as sanitized poison failures. SQLAlchemy and database exceptions are infrastructure failures: they roll back the batch, propagate to the caller, and do not create poison records or commit projection effects. Handlers may deliberately translate a deterministic database condition into `ProjectionHandlerError` when that condition is safe to classify as poison. Pause and resume acquire the same checkpoint `FOR UPDATE NOWAIT` row lock as runners, so lifecycle changes cannot overwrite active or newly failed runner state. Projector registration is safe under concurrent identical requests and does not reset existing checkpoints. There is no skip, manual resolve, rewind, or reset semantic in this runtime. Handlers must not perform external side effects, open independent projection transactions, commit, roll back, close the session, or mutate immutable observations. The projector worker schedules calls into this runtime and inherits these guarantees unchanged.
 
 ## Durable collector observation stream
 
@@ -252,11 +253,11 @@ The entity projector is a concrete bounded projection over immutable observation
 
 Within one projected identity, entity type is immutable. Current label and attributes are selected by latest observation event time, with durable ingest sequence as the tie-breaker. Attributes are replaced as a complete submitted snapshot and are not merged field by field. First and last seen use source event time, while ingest sequence boundaries preserve processing lineage.
 
-The projection records observation lineage, evidence lineage, and exact ontology identity-key claims. Identity claims are evidence for future attributable entity-resolution work; they do not perform automatic entity resolution, fuzzy matching, aliasing, or merging. Entity output and checkpoint advancement are committed atomically by the projection runtime. Operators execute bounded CLI runs explicitly today; future worker execution can use the same projector identity and handler boundary.
+The projection records observation lineage, evidence lineage, and exact ontology identity-key claims. Identity claims are evidence for future attributable entity-resolution work; they do not perform automatic entity resolution, fuzzy matching, aliasing, or merging. Entity output and checkpoint advancement are committed atomically by the projection runtime. Operators execute bounded CLI runs or run the projector worker, which uses the same projector identity and handler boundary.
 
 ## Persistent direct relationship projection
 
-The relationship projection is a separate versioned projector named `relationship-projection`. Operators explicitly register and run each version; no automatic registration, background worker, scheduler, queue, or HTTP relationship API is added. The projector reads Correlis's durable global observation ingest sequence with the existing transactional `ProjectionRunner`, so relationship writes and checkpoint advancement commit atomically and deterministic poison observations are recorded with sanitized failure messages.
+The relationship projection is a separate versioned projector named `relationship-projection`. Operators explicitly register each version and run it in batches or under the projector worker; there is no automatic registration or queue. The projector reads Correlis's durable global observation ingest sequence with the existing transactional `ProjectionRunner`, so relationship writes and checkpoint advancement commit atomically and deterministic poison observations are recorded with sanitized failure messages.
 
 The projector is operationally independent from the entity projection. It validates the subject, object, and directed relationship against the configured ontology and persists endpoint IDs and endpoint entity types directly from the canonical observation. It intentionally has no foreign key to `entities`; later graph-building can choose compatible entity and relationship projection versions without requiring relationship materialization to wait for entity projection catch-up.
 
@@ -282,7 +283,7 @@ correlis-admin correlation-projection run \
 
 Correlation rulesets are resolved by exact immutable name and version. The built-in `correlis-sequence/1` immutable ruleset manifest contains only `COR-SEQ-001`, `correlis-sequence/2` contains `COR-SEQ-001` and `COR-SEQ-002`, and `correlis-sequence/3` contains `COR-SEQ-001`, `COR-SEQ-002`, and `COR-SEQ-003` in evaluation order. Stored configurations never automatically upgrade, and each new ruleset requires a separate correlation projection version and relationship graph version. `COR-SEQ-001` executes as a pure operation over the stored relationship and observation-lineage tables. Historical support is bounded by durable ingest sequence, which ensures prior observed `has_vulnerability` support is strictly before the trigger observation and avoids event-time ordering or aggregate latest-state evidence; future relationship state cannot affect an earlier trigger. Matching exploit attempts persist deterministic `exploited` relationships with rule ID `COR-SEQ-001`, rule version `1`, deterministic provenance, and confidence `0.85`. Version 2 extends that chain with deterministic `compromised` relationships from later suspicious process activity after a prior exploit against the same target. Version 3 extends it again with deterministic `moved_laterally_to` relationships from authentication by a previously compromised source. `COR-SEQ-002` and `COR-SEQ-003` use prior observed or deterministic relationship lineage of the required support type and strict ingest-sequence cutoffs rather than event time or aggregate latest state.
 
-Correlation output, trigger observation lineage, aggregate relationship evidence, derivation records, support relationship lineage, evidence-role lineage, and checkpoint advancement commit atomically through `ProjectionRunner`. The system has no background correlation worker, scheduler, queue, public correlation API, dynamic rule loading, AI rule generation, incident persistence, or Attack Scene persistence.
+Correlation output, trigger observation lineage, aggregate relationship evidence, derivation records, support relationship lineage, evidence-role lineage, and checkpoint advancement commit atomically through `ProjectionRunner`. The system has no queue, public correlation API, dynamic rule loading, or AI rule generation; correlation runs in explicit batches or under the projector worker.
 
 ## Correlation derivation lineage storage
 
@@ -333,6 +334,19 @@ membership identifiers and ordered state transitions without hydrating raw obser
 evidence, or entity attributes. Operators can follow entity and relationship identifiers
 through the existing dedicated admin commands. These reads neither execute projections nor
 touch checkpoints.
+
+## Projector worker
+
+`ProjectionWorker` (`correlis_store.projection_worker`) runs the chain pinned by each Attack Scene
+configuration: entity, relationship, correlation, and Attack Scene projectors, one bounded
+`ProjectionRunner` batch each per cycle, deduplicated across chains. Ordering is enforced by
+gating rather than by new locks: a step runs only when all upstream steps in its chain reported
+`caught_up` in that cycle. The correlation and Attack Scene handlers still verify their
+dependency checkpoints, so an observation that lands between the upstream and downstream runs
+makes the downstream batch roll back as not ready, which the worker treats as waiting. Failed,
+blocked, and paused checkpoints halt the chain's downstream steps without retries, because a
+poison observation must be resolved explicitly. A projector locked by another runner is skipped.
+The worker only schedules work; checkpoint, failure, and atomicity semantics are unchanged.
 
 ## Operator authorization boundary
 
