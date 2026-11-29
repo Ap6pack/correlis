@@ -13,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session, sessionmaker
 
 from .dependencies import get_database_session, get_database_session_factory
+from .rate_limit import enforce
 from .request_context import get_request_id
 
 bearer = HTTPBearer(auto_error=False)
@@ -49,7 +50,12 @@ def _authenticate_with_session(
         request_path=request.url.path,
     )
     if decision.authenticated and decision.principal is not None:
-        return decision.principal
+        principal = decision.principal
+        enforce(
+            getattr(request.app.state, "collector_rate_limiter", None),
+            ("collector", principal.tenant_id, principal.collector_id),
+        )
+        return principal
     if decision.reason_code == AuthenticationReasonCode.CREDENTIALS_MISSING:
         raise _bearer_error(REQUIRED)
     raise _bearer_error(FAILED)

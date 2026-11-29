@@ -45,6 +45,7 @@ from .ingestion import router as ingestion_router
 from .observation_queries import router as observation_queries_router
 from .observation_stream import router as observation_stream_router
 from .operators import router as operators_router
+from .rate_limit import install_rate_limiters
 from .relationships import router as relationships_router
 from .request_context import RequestIdMiddleware
 from .scenarios import ScenarioNotFoundError, ScenarioRepository
@@ -128,6 +129,7 @@ def create_app(
             max_connections=resolved_settings.stream_max_connections,
             max_connections_per_collector=resolved_settings.stream_max_connections_per_collector,
         )
+        install_rate_limiters(application.state, resolved_settings)
 
         if injected_engine is not None:
             application.state.database_engine = injected_engine
@@ -171,6 +173,7 @@ def create_app(
         max_connections=resolved_settings.stream_max_connections,
         max_connections_per_collector=resolved_settings.stream_max_connections_per_collector,
     )
+    install_rate_limiters(api.state, resolved_settings)
     api.add_middleware(
         IngestionBodyLimitMiddleware, max_body_bytes=resolved_settings.ingest_max_body_bytes
     )
