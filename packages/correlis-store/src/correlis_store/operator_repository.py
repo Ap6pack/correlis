@@ -161,7 +161,7 @@ class OperatorRepository:
     def _require_operator(s: Session, operator_id: str) -> OperatorRecord:
         r = s.get(OperatorRecord, operator_id)
         if r is None:
-            raise OperatorNotFound(operator_id)
+            raise OperatorNotFound(f"operator not found: {operator_id}")
         return r
 
     def create_operator(self, *, display_name: str, operator_id: str | None = None) -> Operator:
@@ -181,7 +181,7 @@ class OperatorRepository:
                 s.commit()
             except IntegrityError as exc:
                 s.rollback()
-                raise OperatorAlreadyExists(operator_id) from exc
+                raise OperatorAlreadyExists(f"operator already exists: {operator_id}") from exc
             return _operator(rec)
 
     def get_operator(self, operator_id: str) -> Operator | None:
@@ -251,7 +251,9 @@ class OperatorRepository:
                 OperatorTenantGrantRecord, {"operator_id": operator_id, "tenant_id": tenant_id}
             )
             if r is None:
-                raise OperatorTenantGrantNotFound(f"{operator_id}/{tenant_id}")
+                raise OperatorTenantGrantNotFound(
+                    f"tenant grant not found: operator {operator_id}, tenant {tenant_id}"
+                )
             grant = _grant(r)
             s.delete(r)
             s.commit()
@@ -294,7 +296,7 @@ class OperatorRepository:
         with self._session_scope() as s:
             op = self._require_operator(s, operator_id)
             if op.status != OperatorStatus.ENABLED.value:
-                raise OperatorDisabled(operator_id)
+                raise OperatorDisabled(f"operator is disabled: {operator_id}")
             cid, secret, token = generate_operator_token()
             rec = OperatorCredentialRecord(
                 credential_id=cid,
@@ -326,7 +328,7 @@ class OperatorRepository:
         with self._session_scope() as s:
             r = s.get(OperatorCredentialRecord, credential_id)
             if r is None:
-                raise OperatorCredentialNotFound(credential_id)
+                raise OperatorCredentialNotFound(f"operator credential not found: {credential_id}")
             if r.revoked_at is None:
                 r.revoked_at = self._now()
             s.commit()

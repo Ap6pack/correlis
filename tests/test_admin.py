@@ -400,3 +400,162 @@ def test_correlation_projection_run_cli_uses_stored_graph_and_exit_codes(
     out = json.loads(capsys.readouterr().out)
     assert out["outcome"] == "caught_up"
     assert out["processed_count"] == 1
+
+
+OPERATOR_PEPPER = "non-production-test-pepper-value-32-bytes"
+
+
+def _last_json(capsys):
+    return json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+def test_operator_cli_lifecycle(tmp_path, monkeypatch, capsys):
+    from correlis_store import OperatorAuthenticator, OperatorRole
+
+    handle, sf = make_resources(tmp_path, monkeypatch)
+    monkeypatch.setenv("CORRELIS_CREDENTIAL_PEPPER", OPERATOR_PEPPER)
+    req = {"request_id": None, "request_method": "GET", "request_path": "/x"}
+
+    assert (
+        admin.main(["operators", "create", "--operator-id", "op-1", "--display-name", "Ada"]) == 0
+    )
+    assert _last_json(capsys)["status"] == "enabled"
+    assert admin.main(["operators", "create", "--operator-id", "op-1", "--display-name", "X"]) == 1
+    assert "operator already exists: op-1" in capsys.readouterr().err
+
+    assert (
+        admin.main(
+            [
+                "operators",
+                "grant",
+                "--operator-id",
+                "op-1",
+                "--tenant-id",
+                "tenant-a",
+                "--role",
+                "viewer",
+                "--granted-by",
+                "test-admin",
+            ]
+        )
+        == 0
+    )
+    grant = _last_json(capsys)
+    assert (grant["tenant_id"], grant["role"], grant["granted_by"]) == (
+        "tenant-a",
+        "viewer",
+        "test-admin",
+    )
+    assert (
+        admin.main(
+            [
+                "operators",
+                "grant",
+                "--operator-id",
+                "op-1",
+                "--tenant-id",
+                "tenant-b",
+                "--role",
+                "analyst",
+            ]
+        )
+        == 0
+    )
+    assert _last_json(capsys)["granted_by"].startswith("correlis-admin:")
+    with pytest.raises(SystemExit):
+        admin.main(
+            ["operators", "grant", "--operator-id", "op-1", "--tenant-id", "t", "--role", "root"]
+        )
+    capsys.readouterr()
+
+    assert admin.main(["operators", "show", "--operator-id", "op-1"]) == 0
+    shown = _last_json(capsys)
+    assert shown["operator"]["display_name"] == "Ada"
+    assert [g["tenant_id"] for g in shown["grants"]] == ["tenant-a", "tenant-b"]
+    assert admin.main(["operators", "grants", "--tenant-id", "tenant-b"]) == 0
+    assert [g["operator_id"] for g in _last_json(capsys)] == ["op-1"]
+
+    assert (
+        admin.main(["operator-credentials", "issue", "--operator-id", "op-1", "--name", "laptop"])
+        == 0
+    )
+    issued = _last_json(capsys)
+    token = issued["token"]
+    assert token.startswith("correlis_op_v1.")
+    assert "cannot be retrieved again" in issued["warning"]
+    credential_id = issued["credential"]["credential_id"]
+
+    assert admin.main(["operator-credentials", "list", "--operator-id", "op-1"]) == 0
+    listed = capsys.readouterr().out
+    assert credential_id in listed and token not in listed
+
+    with sf() as s:
+        auth = OperatorAuthenticator(s, OPERATOR_PEPPER)
+        principal = auth.authenticate(token, **req).principal
+        assert principal is not None
+        assert auth.authorize_tenant(principal, "tenant-b", OperatorRole.ANALYST, **req).authorized
+
+    assert (
+        admin.main(
+            ["operators", "revoke-grant", "--operator-id", "op-1", "--tenant-id", "tenant-b"]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        admin.main(
+            ["operators", "revoke-grant", "--operator-id", "op-1", "--tenant-id", "tenant-b"]
+        )
+        == 1
+    )
+    assert "tenant grant not found" in capsys.readouterr().err
+
+    assert admin.main(["operator-auth-events", "list", "--operator-id", "op-1"]) == 0
+    events = _last_json(capsys)
+    assert {e["event_kind"] for e in events} == {"authentication", "authorization"}
+    assert token not in json.dumps(events)
+
+    assert admin.main(["operator-credentials", "revoke", "--credential-id", credential_id]) == 0
+    assert _last_json(capsys)["revoked_at"] is not None
+    assert admin.main(["operators", "disable", "--operator-id", "op-1"]) == 0
+    assert _last_json(capsys)["status"] == "disabled"
+    assert (
+        admin.main(["operator-credentials", "issue", "--operator-id", "op-1", "--name", "x"]) == 1
+    )
+    assert "operator is disabled: op-1" in capsys.readouterr().err
+    assert admin.main(["operators", "enable", "--operator-id", "op-1"]) == 0
+    assert admin.main(["operators", "list"]) == 0
+    assert [o["operator_id"] for o in _last_json(capsys)] == ["op-1"]
+    assert handle.disposed
+
+
+def test_operator_cli_rejects_bad_expiry_missing_operator_and_pepper(tmp_path, monkeypatch, capsys):
+    make_resources(tmp_path, monkeypatch)
+    monkeypatch.setenv("CORRELIS_CREDENTIAL_PEPPER", OPERATOR_PEPPER)
+    assert admin.main(["operators", "show", "--operator-id", "missing"]) == 1
+    assert "operator not found" in capsys.readouterr().err
+    assert (
+        admin.main(["operators", "create", "--operator-id", "op-1", "--display-name", "Ada"]) == 0
+    )
+    capsys.readouterr()
+    assert (
+        admin.main(
+            [
+                "operator-credentials",
+                "issue",
+                "--operator-id",
+                "op-1",
+                "--name",
+                "x",
+                "--expires-at",
+                "2099-01-01T00:00:00+00:00",
+            ]
+        )
+        == 1
+    )
+    assert "within 90 days" in capsys.readouterr().err
+    monkeypatch.delenv("CORRELIS_CREDENTIAL_PEPPER")
+    assert (
+        admin.main(["operator-credentials", "issue", "--operator-id", "op-1", "--name", "x"]) == 1
+    )
+    assert "pepper" in capsys.readouterr().err

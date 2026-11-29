@@ -180,9 +180,8 @@ Append-only operational authentication audit records for successful and rejected
 
 ## Operator identity tables
 
-Migration `0012_operator_identity` adds the storage for
-[ADR 0001](adr/0001-operator-authorization.md). Operators are a separate principal type from
-collectors. No HTTP route or CLI command uses these tables yet.
+Migration `0012_operator_identity` adds operator identity storage. Operators are a separate
+principal type from collectors. `correlis-admin` manages these tables; no HTTP route uses them yet.
 
 ### `operators`
 

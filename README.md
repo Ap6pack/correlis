@@ -165,6 +165,31 @@ correlis-admin collectors disable --tenant-id tenant-a --collector-id collector-
 
 The credential issuance command displays the complete token exactly once; complete tokens and plaintext secrets are never stored. Credentials are tenant-scoped through their collector, multiple active credentials support rotation, and disabling a collector invalidates all associated credentials. Administration is currently offline through `correlis-admin`; there is no user login or public administration API yet.
 
+## Operator administration
+
+Operators are people (analysts, responders, administrators), separate from collectors. Each
+operator has a global identity and gets access to a tenant only through an explicit role grant:
+`viewer`, `analyst`, or `admin`. Operator tokens use the `correlis_op_v1.<credential_id>.<secret>`
+format, so they are never interchangeable with collector tokens.
+
+Manage operators offline with `correlis-admin`, using the same `CORRELIS_CREDENTIAL_PEPPER`:
+
+```bash
+correlis-admin operators create --operator-id ada --display-name "Ada Analyst"
+correlis-admin operators grant --operator-id ada --tenant-id tenant-a --role viewer
+correlis-admin operators show --operator-id ada
+correlis-admin operator-credentials issue --operator-id ada --name laptop
+correlis-admin operator-credentials revoke --credential-id <credential-id>
+correlis-admin operators revoke-grant --operator-id ada --tenant-id tenant-a
+correlis-admin operators disable --operator-id ada
+correlis-admin operator-auth-events list --operator-id ada
+```
+
+Grants record who made them (`--granted-by`, defaulting to `correlis-admin:<os-user>`).
+Operator credentials always expire: 30 days by default, and `--expires-at` may be at most 90
+days ahead. The issuance command displays the complete token exactly once. Disabling an operator
+invalidates all of its credentials. No HTTP route accepts operator tokens yet.
+
 ## Authenticated observation ingestion
 
 Collectors can submit canonical observations after authenticating with a bearer collector token. The authenticated collector principal is the trusted source for `tenant_id`, `source`, `collector_id`, and `credential_id`; observation body values for tenant and source must match that principal and cannot be overridden by headers, query parameters, or route parameters.
