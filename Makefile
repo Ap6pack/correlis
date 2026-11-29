@@ -15,7 +15,7 @@ CORRELIS_HOST ?= 0.0.0.0
 CORRELIS_PORT ?= 8080
 CORRELIS_BASE_URL ?= http://localhost:$(CORRELIS_PORT)
 
-.PHONY: install local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate worker
+.PHONY: install local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate worker demo
 
 install:
 	$(PYTHON) -m venv $(VENV)
@@ -57,6 +57,9 @@ test-all: test test-postgres
 run:
 	PYTHONPATH=$(PYTHONPATH) $(PY) -m uvicorn correlis_api.app:app --host $(CORRELIS_HOST) --port $(CORRELIS_PORT) --reload
 
+
+demo:
+	CORRELIS_BASE_URL=$(CORRELIS_BASE_URL) PYTHONPATH=$(PYTHONPATH) $(PY) scripts/demo.py
 
 smoke:
 	CORRELIS_BASE_URL=$(CORRELIS_BASE_URL) PYTHONPATH=$(PYTHONPATH) $(PY) scripts/local_smoke.py

@@ -101,6 +101,32 @@ To test another host or port:
 CORRELIS_BASE_URL=http://127.0.0.1:8080 make smoke
 ```
 
+## Run the end-to-end demo
+
+With `make run` still active and the database migrated, run:
+
+```bash
+make demo
+```
+
+The demo works in the `demo` tenant and is safe to re-run:
+
+1. Registers one collector per scenario source, the entity, relationship, correlation
+   (`correlis-sequence/3`), and Attack Scene projections at version `1`, and a
+   `demo-analyst` operator with the `analyst` role.
+2. Ingests `scenarios/initial-access-demo` through `POST /api/v1/observations` with
+   per-source collector tokens, exactly like real collectors. On a re-run the
+   observations are reported as `existing`.
+3. Runs the projector worker in-process until the projections are current.
+4. Reads the Attack Scene back through the operator API and prints its state,
+   members, and state transitions.
+
+It finishes by printing an `export CORRELIS_OPERATOR_TOKEN=...` line for a demo analyst
+token and `curl` commands to explore the scene, its lineage, and the other operator
+routes. Each run issues fresh collector and operator tokens that expire after one day;
+they are for local use only. To keep projections current while you experiment, for
+example after recording an analyst action, run `make worker` in another terminal.
+
 ## Run the automated tests
 
 SQLite-backed unit and API tests:
