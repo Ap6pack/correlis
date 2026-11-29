@@ -7,6 +7,7 @@ volume. Ordering produced from it is preserved.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from typing import Annotated
 
@@ -17,19 +18,22 @@ from correlis_store import (
     AttackSceneLineage,
     AttackSceneRepository,
     AuthenticatedOperatorPrincipal,
+    IdempotencyKeyReused,
     OperatorRole,
     OperatorTenantContext,
     ProjectedAttackScene,
     SceneActionError,
     SceneActionNotApplicable,
     SceneNotFound,
+    list_scene_actions,
 )
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .dependencies import get_database_session
 from .operator_auth import NOT_FOUND, get_authenticated_operator, require_tenant_role
+from .pagination import PaginationCursorError, decode_cursor, encode_cursor
 from .request_context import get_request_id
 
 PROJECTION_VERSION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
@@ -263,6 +267,7 @@ class SceneActionResponse(BaseModel):
     action: RecordedSceneActionBody
     scene_state: IncidentState
     pending_state: IncidentState | None
+    replayed: bool
 
 
 @router.post(
@@ -278,11 +283,17 @@ def record_attack_scene_action(
     session: Annotated[Session, Depends(get_database_session)],
     projection_version: ProjectionVersion,
     scene_id: SceneId,
+    response: Response,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+    ] = None,
 ) -> SceneActionResponse:
     """Record an analyst action on a scene as an immutable ``analyst_action`` observation.
 
     State-changing actions (``mark_contained``, ``close_scene``) take effect when the
     Attack Scene projector next runs; ``pending_state`` reports the expected result.
+    With an ``Idempotency-Key`` header, repeating the same request returns the
+    original action with ``replayed: true`` and status 200.
     """
 
     if body.type not in SCENE_ACTION_TYPES:
@@ -304,7 +315,12 @@ def record_attack_scene_action(
             reason=body.reason,
             evidence_ids=body.evidence_ids,
             details=body.details,
+            idempotency_key=idempotency_key,
         )
+    except IdempotencyKeyReused as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": exc.code, "message": str(exc)}
+        ) from exc
     except SceneNotFound as exc:
         raise HTTPException(status_code=404, detail=NOT_FOUND) from exc
     except SceneActionNotApplicable as exc:
@@ -321,6 +337,8 @@ def record_attack_scene_action(
             status_code=422, detail={"code": exc.code, "message": str(exc)}
         ) from exc
     action = recorded.action
+    if recorded.replayed:
+        response.status_code = 200
     return SceneActionResponse(
         request_id=get_request_id(request),
         tenant_id=ctx.tenant_id,
@@ -334,4 +352,122 @@ def record_attack_scene_action(
         ),
         scene_state=recorded.scene_state,
         pending_state=recorded.pending_state,
+        replayed=recorded.replayed,
+    )
+
+
+class SceneActionActor(BaseModel):
+    operator_id: str | None
+    display_name: str | None
+    role: str | None
+
+
+class SceneActionHistoryItem(BaseModel):
+    id: str
+    type: OperationalActionType
+    occurred_at: datetime
+    actor: SceneActionActor
+    reason: str | None
+    evidence_ids: list[str]
+    details: dict[str, str]
+    recorded_in_projection_version: str | None
+    scene_state_at_request: IncidentState | None
+    expected_state: IncidentState | None
+
+
+class SceneActionPageMetadata(BaseModel):
+    limit: int
+    returned: int
+    has_more: bool
+    next_cursor: str | None
+
+
+class SceneActionListResponse(BaseModel):
+    request_id: str
+    tenant_id: str
+    scene_id: str
+    items: list[SceneActionHistoryItem]
+    page: SceneActionPageMetadata
+
+
+def _history_fingerprint(tenant_id: str, projection_version: str, scene_id: str) -> str:
+    raw = f"scene-actions\x00{tenant_id}\x00{projection_version}\x00{scene_id}".encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _optional_state(value) -> IncidentState | None:
+    return IncidentState(value) if value else None
+
+
+@router.get("/scenes/{scene_id}/actions", response_model=SceneActionListResponse)
+def list_attack_scene_actions(
+    request: Request,
+    ctx: Viewer,
+    session: Annotated[Session, Depends(get_database_session)],
+    projection_version: ProjectionVersion,
+    scene_id: SceneId,
+    cursor: Annotated[str | None, Query(max_length=4096)] = None,
+    limit: Annotated[int | None, Query(ge=1)] = None,
+) -> SceneActionListResponse:
+    """List analyst actions recorded on a scene, oldest first, including record-only actions."""
+
+    scene = AttackSceneRepository(session).get_scene(
+        projection_version=projection_version, tenant_id=ctx.tenant_id, scene_id=scene_id
+    )
+    if scene is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    fingerprint = _history_fingerprint(ctx.tenant_id, projection_version, scene_id)
+    anchor = None
+    if cursor is not None:
+        try:
+            anchor, cursor_fingerprint = decode_cursor(cursor)
+        except PaginationCursorError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_cursor", "message": "The cursor is invalid."},
+            ) from exc
+        if cursor_fingerprint != fingerprint:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_cursor", "message": "The cursor is invalid."},
+            )
+    settings = request.app.state.settings
+    effective_limit = min(limit or settings.query_default_page_size, settings.query_max_page_size)
+    page = list_scene_actions(
+        session, tenant_id=ctx.tenant_id, scene_id=scene_id, after=anchor, limit=effective_limit
+    )
+    items = []
+    for action in page.items:
+        attrs = action.attributes
+        items.append(
+            SceneActionHistoryItem(
+                id=action.id,
+                type=action.type,
+                occurred_at=action.occurred_at,
+                actor=SceneActionActor(
+                    operator_id=attrs.get("operator_id"),
+                    display_name=action.actor.display_name,
+                    role=attrs.get("operator_role"),
+                ),
+                reason=action.reason,
+                evidence_ids=[e.id for e in action.evidence],
+                details=dict(attrs.get("details") or {}),
+                recorded_in_projection_version=attrs.get("projection_version"),
+                scene_state_at_request=_optional_state(attrs.get("scene_state_at_request")),
+                expected_state=_optional_state(attrs.get("expected_state")),
+            )
+        )
+    return SceneActionListResponse(
+        request_id=get_request_id(request),
+        tenant_id=ctx.tenant_id,
+        scene_id=scene_id,
+        items=items,
+        page=SceneActionPageMetadata(
+            limit=effective_limit,
+            returned=len(items),
+            has_more=page.next_anchor is not None,
+            next_cursor=(
+                encode_cursor(page.next_anchor, fingerprint) if page.next_anchor else None
+            ),
+        ),
     )

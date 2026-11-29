@@ -327,3 +327,81 @@ def test_scene_action_errors(analyst):
     assert post("/scene:a/actions", {"type": "mark_contained", "reason": ""}).status_code == 422
     assert post("/scene:a/actions", {"type": "mark_contained", "reason": "  "}).status_code == 422
     assert post("/scene:a/actions", {"type": "bogus", "reason": "x"}).status_code == 422
+
+
+def test_idempotency_key_header(analyst):
+    client, _, headers = analyst
+    url = _url(suffix="/scene:a/actions")
+    payload = {"type": "mark_contained", "reason": "Isolated web-01"}
+    keyed = {**headers, "Idempotency-Key": "ir-7-contain"}
+    first = client.post(url, json=payload, headers=keyed)
+    assert first.status_code == 202 and first.json()["replayed"] is False
+    again = client.post(url, json=payload, headers=keyed)
+    assert again.status_code == 200 and again.json()["replayed"] is True
+    assert again.json()["action"] == first.json()["action"]
+    reused = client.post(url, json={**payload, "reason": "other"}, headers=keyed)
+    assert reused.status_code == 409
+    assert reused.json()["detail"]["code"] == "idempotency_key_reused"
+    bad = client.post(url, json=payload, headers={**headers, "Idempotency-Key": "has space"})
+    assert bad.status_code == 422
+    unkeyed = [client.post(url, json=payload, headers=headers) for _ in range(2)]
+    assert unkeyed[0].json()["action"]["id"] != unkeyed[1].json()["action"]["id"]
+
+
+def test_scene_action_history(analyst, monkeypatch):
+    from correlis_store import scene_actions
+
+    monkeypatch.setattr(scene_actions, "_HISTORY_SCAN_BATCH", 2)
+    client, _, headers = analyst
+
+    def post(scene, payload):
+        r = client.post(_url(suffix=f"/{scene}/actions"), json=payload, headers=headers)
+        assert r.status_code == 202
+        return r.json()["action"]["id"]
+
+    a1 = post("scene:a", {"type": "assign_owner", "reason": "Owner", "details": {"owner": "ir"}})
+    post("scene:b", {"type": "request_evidence", "reason": "b only"})
+    post("scene:b", {"type": "request_evidence", "reason": "b only"})
+    a2 = post("scene:a", {"type": "mark_contained", "reason": "Contain"})
+    post("scene:b", {"type": "request_evidence", "reason": "b only"})
+    a3 = post("scene:a", {"type": "request_evidence", "reason": "EDR timeline"})
+
+    first = client.get(_url(suffix="/scene:a/actions"))
+    assert first.status_code == 200
+    body = first.json()
+    assert body["scene_id"] == "scene:a"
+    assert [i["id"] for i in body["items"]] == [a1, a2]
+    assert body["page"]["has_more"] is True
+    owner = body["items"][0]
+    assert owner["type"] == "assign_owner"
+    assert owner["actor"] == {
+        "operator_id": "op-2",
+        "display_name": "Ian Responder",
+        "role": "analyst",
+    }
+    assert owner["details"] == {"owner": "ir"}
+    assert owner["reason"] == "Owner"
+    assert owner["evidence_ids"] == [f"action-note:{a1}"]
+    assert owner["recorded_in_projection_version"] == "1"
+    assert owner["scene_state_at_request"] == "confirmed"
+    assert owner["expected_state"] is None
+    assert body["items"][1]["expected_state"] == "contained"
+    text = first.text
+    assert "cred" not in text and "request_sha256" not in text
+    _assert_no_sequences(body)
+
+    second = client.get(
+        _url(suffix="/scene:a/actions"), params={"cursor": body["page"]["next_cursor"]}
+    ).json()
+    assert [i["id"] for i in second["items"]] == [a3]
+    assert second["page"] == {"limit": 2, "returned": 1, "has_more": False, "next_cursor": None}
+
+    wrong_scene = client.get(
+        _url(suffix="/scene:b/actions"), params={"cursor": body["page"]["next_cursor"]}
+    )
+    assert wrong_scene.status_code == 422
+    assert wrong_scene.json()["detail"]["code"] == "invalid_cursor"
+    assert client.get(_url(suffix="/scene:a/actions"), params={"cursor": "junk"}).status_code == 422
+    assert client.get(_url(suffix="/scene:missing/actions")).status_code == 404
+    assert client.get(_url(tenant="tenant-b", suffix="/scene:secret/actions")).status_code == 404
+    assert client.get(_url(suffix="/scene:c/actions")).json()["items"] == []

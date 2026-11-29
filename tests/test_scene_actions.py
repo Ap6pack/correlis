@@ -291,3 +291,92 @@ def test_state_rules():
     close = CORE_ONTOLOGY.get_action_definition(OperationalActionType.CLOSE_SCENE)
     assert close.requires_reason and close.requires_evidence and close.emits_observation
     assert {str(t) for t in close.target_types} == {"attack_scene", "incident"}
+
+
+def test_idempotency_key_replays_original_action(pipeline, capsys):
+    from correlis_store import IdempotencyKeyReused
+
+    sf, scene_id = pipeline
+    first = _record(sf, scene_id, OperationalActionType.MARK_CONTAINED, idempotency_key="retry-1")
+    assert not first.replayed
+    _run_all()
+    capsys.readouterr()
+    assert _scene(sf, scene_id).state == IncidentState.CONTAINED
+
+    again = _record(sf, scene_id, OperationalActionType.MARK_CONTAINED, idempotency_key="retry-1")
+    assert again.replayed
+    assert again.action.id == first.action.id
+    assert again.observation.id == first.observation.id
+    assert (again.scene_state, again.pending_state) == (
+        IncidentState.CONFIRMED,
+        IncidentState.CONTAINED,
+    ), "a replay returns the original response, not a 409 for the now-contained scene"
+    assert again.action.evidence == first.action.evidence
+
+    with pytest.raises(IdempotencyKeyReused):
+        _record(
+            sf,
+            scene_id,
+            OperationalActionType.MARK_CONTAINED,
+            reason="different reason",
+            idempotency_key="retry-1",
+        )
+
+    other_operator = AttackSceneActionRecorder(sf).record(
+        OperatorTenantContext("op-9", "cred-9", "demo", OperatorRole.ANALYST),
+        operator_display_name="Other",
+        projection_version="1",
+        scene_id=scene_id,
+        action_type=OperationalActionType.CLOSE_SCENE,
+        reason="Closing",
+        idempotency_key="retry-1",
+    )
+    assert not other_operator.replayed and other_operator.action.id != first.action.id
+    with pytest.raises(SceneActionError):
+        _record(sf, scene_id, OperationalActionType.ASSIGN_OWNER, idempotency_key="bad key!")
+
+
+def test_idempotent_write_race_replays_the_winner(pipeline, monkeypatch):
+    sf, scene_id = pipeline
+    winner = _record(sf, scene_id, OperationalActionType.ASSIGN_OWNER, idempotency_key="race")
+    recorder = AttackSceneActionRecorder(sf)
+    real_get = recorder._observations.get
+    calls = {"n": 0}
+
+    def stale_first_read(tenant_id, observation_id):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real_get(tenant_id, observation_id)
+
+    monkeypatch.setattr(recorder._observations, "get", stale_first_read)
+    loser = recorder.record(
+        CTX,
+        operator_display_name="Ada Analyst",
+        projection_version="1",
+        scene_id=scene_id,
+        action_type=OperationalActionType.ASSIGN_OWNER,
+        reason="Reviewed by IR lead",
+        idempotency_key="race",
+    )
+    assert loser.replayed and loser.action.id == winner.action.id
+
+
+def test_list_scene_actions_pages_oldest_first(pipeline):
+    from correlis_store import list_scene_actions
+
+    sf, scene_id = pipeline
+    ids = [
+        _record(sf, scene_id, OperationalActionType.REQUEST_EVIDENCE, reason=f"r{i}").action.id
+        for i in range(5)
+    ]
+    first = list_scene_actions(sf, tenant_id="demo", scene_id=scene_id, limit=2)
+    assert [a.id for a in first.items] == ids[:2]
+    second = list_scene_actions(
+        sf, tenant_id="demo", scene_id=scene_id, after=first.next_anchor, limit=2
+    )
+    third = list_scene_actions(
+        sf, tenant_id="demo", scene_id=scene_id, after=second.next_anchor, limit=2
+    )
+    assert [a.id for a in second.items] == ids[2:4]
+    assert [a.id for a in third.items] == ids[4:] and third.next_anchor is None
+    assert list_scene_actions(sf, tenant_id="demo", scene_id="scene:other").items == ()
+    assert list_scene_actions(sf, tenant_id="other", scene_id=scene_id).items == ()

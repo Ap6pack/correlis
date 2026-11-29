@@ -41,8 +41,8 @@ Not yet built:
 - Browser sign-in (OIDC sessions) for operators; operators currently use bearer tokens.
 - HTTP APIs for entities, relationships, and correlations; these are available only
   through the admin CLI. Attack Scenes are readable over HTTP by granted operators.
-- Analyst actions on relationships (confirm, reject, suppress) and a per-scene action
-  history endpoint; scene actions are recorded and applied (see below).
+- Analyst actions on relationships (confirm, reject, suppress); scene actions are
+  recorded and applied (see below).
 - A background worker or scheduler; every projector runs as an explicit,
   bounded operator command.
 - Entity resolution and merging.
@@ -253,6 +253,25 @@ runs, re-checking the rule against the state at that point, and records an
 its trigger. Because state is derived from observations, a new projection version rebuilds the
 same result. A state change that is not valid for the scene's current projected state returns
 `409`; a viewer, a missing scene, and another tenant's scene all return the same `404`.
+
+Send an `Idempotency-Key` header (1-128 characters from `A-Z a-z 0-9 . _ : -`) to make
+retries safe. The key is scoped to the operator and tenant: repeating the same request returns
+the original action with `replayed: true` and status `200`, even after the projector has
+changed the scene's state, and reusing a key for a different request returns `409
+idempotency_key_reused`. Without the header, every request records a new action.
+
+Anyone with `viewer` access can read a scene's action history, including record-only actions
+that leave no state transition:
+
+```bash
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B/<scene-id>/actions?limit=50"
+```
+
+Items are ordered oldest first and show the action type, time, reason, evidence IDs, details,
+the acting operator's ID, display name, and role, the scene state when the action was requested,
+and the expected state for state-changing actions. Pages continue with the opaque `next_cursor`,
+which is bound to the tenant, projection version, and scene. History is built by scanning the
+tenant's `correlis.action` observations, which is cheap at human action volumes.
 
 Collectors cannot inject actions: collector ingestion rejects `analyst_action` observations, and
 the `correlis.action` source cannot be assigned to a collector.
