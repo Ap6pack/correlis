@@ -14,7 +14,7 @@ provenance.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -123,6 +123,37 @@ def get_relationship_review(
             if status is not None:
                 review = RelationshipReview(status, action)
         return review
+    finally:
+        if owned:
+            session.close()
+
+
+def get_relationship_reviews(
+    session_or_factory: SessionSource, *, tenant_id: str, relationship_ids: Iterable[str]
+) -> dict[str, RelationshipReview]:
+    """Review status for many relationships with one scan of the tenant's actions.
+
+    Every requested ID is present in the result; unreviewed IDs map to
+    ``UNREVIEWED`` with no deciding action.
+    """
+
+    wanted = set(relationship_ids)
+    reviews = {rid: RelationshipReview(RelationshipReviewStatus.UNREVIEWED, None) for rid in wanted}
+    if not wanted:
+        return reviews
+    owned = not isinstance(session_or_factory, Session)
+    session = session_or_factory() if owned else session_or_factory
+    try:
+        for _, action in iter_target_actions(
+            session,
+            tenant_id=tenant_id,
+            target_type=ActionTargetType.RELATIONSHIP,
+            target_id=None,
+        ):
+            status = RELATIONSHIP_REVIEW_RULES.get(action.type)
+            if status is not None and action.target.id in wanted:
+                reviews[action.target.id] = RelationshipReview(status, action)
+        return reviews
     finally:
         if owned:
             session.close()

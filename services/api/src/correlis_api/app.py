@@ -35,6 +35,7 @@ from .attack_scenes import router as attack_scenes_router
 from .body_limits import IngestionBodyLimitMiddleware
 from .collector_auth import get_authenticated_collector
 from .dependencies import get_ontology_registry, get_scenario_repository
+from .entities import router as entities_router
 from .health import (
     check_database_connectivity,
     check_migration_state,
@@ -251,6 +252,7 @@ def create_app(
     api.include_router(operators_router)
     api.include_router(attack_scenes_router)
     api.include_router(relationships_router)
+    api.include_router(entities_router)
 
     @api.get("/health", response_model=LiveHealthResponse)
     async def health() -> LiveHealthResponse:

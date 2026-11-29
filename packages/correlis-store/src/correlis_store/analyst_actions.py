@@ -305,14 +305,15 @@ def iter_target_actions(
     *,
     tenant_id: str,
     target_type: ActionTargetType,
-    target_id: str,
+    target_id: str | None,
     after: ObservationPageAnchor | None = None,
 ):
     """Yield ``(anchor, action)`` for Correlis-recorded actions on one target, oldest first.
 
     Scans the tenant's ``correlis.action`` observations in ``(event_time,
     observation_id)`` order through the ``(tenant_id, source, event_time)`` index
-    and keeps those on the target. Action volume is human-scale, so the scan stays
+    and keeps those on the target. With ``target_id=None`` every action on
+    ``target_type`` is yielded. Action volume is human-scale, so the scan stays
     small; a dedicated index can replace it if that stops being true.
     """
 
@@ -342,7 +343,7 @@ def iter_target_actions(
         for row in rows:
             observation = Observation.model_validate(row.payload_json)
             parsed = target_action_from_observation(observation, target_type)
-            if parsed is not None and parsed[1] == target_id:
+            if parsed is not None and (target_id is None or parsed[1] == target_id):
                 anchor = ObservationPageAnchor(
                     event_time=_aware(row.event_time), observation_id=row.observation_id
                 )

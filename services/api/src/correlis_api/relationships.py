@@ -6,20 +6,29 @@ import hashlib
 from datetime import datetime
 from typing import Annotated
 
-from correlis_schema import OperationalAction, OperationalActionType
+from correlis_schema import (
+    EntityType,
+    OperationalAction,
+    OperationalActionType,
+    ProvenanceClass,
+    RelationshipType,
+)
 from correlis_store import (
     RELATIONSHIP_ACTION_TYPES,
     AuthenticatedOperatorPrincipal,
     IdempotencyKeyReused,
     OperatorRole,
     OperatorTenantContext,
+    ProjectedRelationship,
     RelationshipActionError,
     RelationshipActionNotApplicable,
     RelationshipActionRecorder,
     RelationshipNotFound,
     RelationshipRepository,
+    RelationshipReview,
     RelationshipReviewStatus,
     get_relationship_review,
+    get_relationship_reviews,
     list_relationship_actions,
 )
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
@@ -34,6 +43,9 @@ from .request_context import get_request_id
 PROJECTION_VERSION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 RELATIONSHIP_ID_PATTERN = r"^[A-Za-z0-9]{1,32}$"
 IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9._:-]{1,128}$"
+ENTITY_ID_PATTERN = r"^[^/\x00-\x1f\x7f]{1,256}$"
+RULE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+MAX_LINEAGE_SECTION = 499
 
 router = APIRouter(
     prefix="/api/v1/tenants/{tenant_id}/relationship-projections/{projection_version}",
@@ -298,5 +310,278 @@ def list_relationship_review_actions(
             next_cursor=(
                 encode_cursor(page.next_anchor, fingerprint) if page.next_anchor else None
             ),
+        ),
+    )
+
+
+class RelationshipResponse(BaseModel):
+    relationship_id: str
+    projection_version: str
+    relationship_type: RelationshipType
+    provenance: ProvenanceClass
+    rule_id: str | None
+    rule_version: str | None
+    source_entity_id: str
+    source_entity_type: EntityType
+    target_entity_id: str
+    target_entity_type: EntityType
+    confidence: float
+    ontology_name: str
+    ontology_version: str
+    first_seen: datetime
+    last_seen: datetime
+    created_at: datetime
+    updated_at: datetime
+    review: RelationshipReviewResponse
+
+
+class RelationshipPageMetadata(BaseModel):
+    limit: int
+    returned: int
+    has_more: bool
+    next_after_relationship_id: str | None
+
+
+class RelationshipListResponse(BaseModel):
+    request_id: str
+    tenant_id: str
+    items: list[RelationshipResponse]
+    page: RelationshipPageMetadata
+
+
+class RelationshipReadResponse(BaseModel):
+    request_id: str
+    tenant_id: str
+    relationship: RelationshipResponse
+
+
+class RelationshipObservationRef(BaseModel):
+    observation_id: str
+    event_time: datetime
+    source: str
+    sensor_id: str
+    observation_confidence: float
+
+
+class RelationshipEvidenceRef(BaseModel):
+    evidence_id: str
+    first_seen: datetime
+    last_seen: datetime
+
+
+class RelationshipDerivationResponse(BaseModel):
+    trigger_observation_id: str
+    correlation_projection_version: str
+    rule_id: str
+    rule_version: str
+    event_time: datetime
+    confidence: float
+    reason_code: str
+    support_relationship_ids: list[str]
+    evidence: list[dict[str, str]]
+
+
+class RelationshipLineageTruncation(BaseModel):
+    limit: int
+    observations: bool
+    evidence: bool
+
+
+class RelationshipLineageResponse(BaseModel):
+    request_id: str
+    tenant_id: str
+    relationship: RelationshipResponse
+    observations: list[RelationshipObservationRef]
+    evidence: list[RelationshipEvidenceRef]
+    derivations: list[RelationshipDerivationResponse]
+    truncated: RelationshipLineageTruncation
+
+
+def _review_response(review: RelationshipReview) -> RelationshipReviewResponse:
+    decided = review.action
+    return RelationshipReviewResponse(
+        status=review.status,
+        action_id=decided.id if decided else None,
+        reviewed_at=decided.occurred_at if decided else None,
+        operator_id=decided.attributes.get("operator_id") if decided else None,
+    )
+
+
+def _relationship_response(
+    r: ProjectedRelationship, review: RelationshipReview
+) -> RelationshipResponse:
+    return RelationshipResponse(
+        relationship_id=r.relationship_id,
+        projection_version=r.projection_version,
+        relationship_type=r.relationship_type,
+        provenance=r.provenance,
+        rule_id=r.rule_id,
+        rule_version=r.rule_version,
+        source_entity_id=r.source_entity_id,
+        source_entity_type=r.source_entity_type,
+        target_entity_id=r.target_entity_id,
+        target_entity_type=r.target_entity_type,
+        confidence=r.confidence,
+        ontology_name=r.ontology_name,
+        ontology_version=r.ontology_version,
+        first_seen=r.first_seen,
+        last_seen=r.last_seen,
+        created_at=r.created_at,
+        updated_at=r.updated_at,
+        review=_review_response(review),
+    )
+
+
+def _page_limit(request: Request, limit: int | None) -> int:
+    settings = request.app.state.settings
+    return min(limit or settings.query_default_page_size, settings.query_max_page_size)
+
+
+@router.get("/relationships", response_model=RelationshipListResponse)
+def list_relationships(
+    request: Request,
+    ctx: Viewer,
+    session: Annotated[Session, Depends(get_database_session)],
+    projection_version: ProjectionVersion,
+    relationship_type: Annotated[RelationshipType | None, Query()] = None,
+    provenance: Annotated[ProvenanceClass | None, Query()] = None,
+    rule_id: Annotated[str | None, Query(pattern=RULE_ID_PATTERN)] = None,
+    source_entity_id: Annotated[str | None, Query(pattern=ENTITY_ID_PATTERN)] = None,
+    target_entity_id: Annotated[str | None, Query(pattern=ENTITY_ID_PATTERN)] = None,
+    after_relationship_id: Annotated[str | None, Query(pattern=RELATIONSHIP_ID_PATTERN)] = None,
+    limit: Annotated[int | None, Query(ge=1)] = None,
+) -> RelationshipListResponse:
+    """List relationships with their current analyst review status."""
+
+    effective_limit = _page_limit(request, limit)
+    page = RelationshipRepository(session).list_relationships(
+        projection_version,
+        ctx.tenant_id,
+        relationship_type=relationship_type,
+        provenance=provenance,
+        rule_id=rule_id,
+        source_entity_id=source_entity_id,
+        target_entity_id=target_entity_id,
+        after_relationship_id=after_relationship_id,
+        limit=effective_limit,
+    )
+    reviews = get_relationship_reviews(
+        session,
+        tenant_id=ctx.tenant_id,
+        relationship_ids=[r.relationship_id for r in page.items],
+    )
+    return RelationshipListResponse(
+        request_id=get_request_id(request),
+        tenant_id=ctx.tenant_id,
+        items=[_relationship_response(r, reviews[r.relationship_id]) for r in page.items],
+        page=RelationshipPageMetadata(
+            limit=effective_limit,
+            returned=len(page.items),
+            has_more=page.has_more,
+            next_after_relationship_id=page.next_relationship_id,
+        ),
+    )
+
+
+@router.get("/relationships/{relationship_id}", response_model=RelationshipReadResponse)
+def get_relationship(
+    request: Request,
+    ctx: Viewer,
+    session: Annotated[Session, Depends(get_database_session)],
+    projection_version: ProjectionVersion,
+    relationship_id: RelationshipId,
+) -> RelationshipReadResponse:
+    relationship = RelationshipRepository(session).get_relationship(
+        projection_version, ctx.tenant_id, relationship_id
+    )
+    if relationship is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    review = get_relationship_review(
+        session, tenant_id=ctx.tenant_id, relationship_id=relationship_id
+    )
+    return RelationshipReadResponse(
+        request_id=get_request_id(request),
+        tenant_id=ctx.tenant_id,
+        relationship=_relationship_response(relationship, review),
+    )
+
+
+@router.get("/relationships/{relationship_id}/lineage", response_model=RelationshipLineageResponse)
+def get_relationship_lineage(
+    request: Request,
+    ctx: Viewer,
+    session: Annotated[Session, Depends(get_database_session)],
+    projection_version: ProjectionVersion,
+    relationship_id: RelationshipId,
+    limit: Annotated[int | None, Query(ge=1)] = None,
+) -> RelationshipLineageResponse:
+    """Observation, evidence, and derivation lineage; ``truncated`` flags capped sections."""
+
+    effective_limit = min(_page_limit(request, limit), MAX_LINEAGE_SECTION)
+    probe = effective_limit + 1
+    lineage = RelationshipRepository(session).get_lineage(
+        projection_version,
+        ctx.tenant_id,
+        relationship_id,
+        observation_limit=probe,
+        evidence_limit=probe,
+    )
+    if lineage is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    review = get_relationship_review(
+        session, tenant_id=ctx.tenant_id, relationship_id=relationship_id
+    )
+    observations = list(lineage.observations)
+    evidence = list(lineage.evidence)
+    derivations = []
+    for d in lineage.derivations:
+        supports = sorted(
+            s.support_relationship_id
+            for s in lineage.derivation_supports
+            if s.trigger_observation_id == d.trigger_observation_id
+        )
+        roles = sorted(
+            (e.evidence_id, e.evidence_role)
+            for e in lineage.derivation_evidence
+            if e.trigger_observation_id == d.trigger_observation_id
+        )
+        derivations.append(
+            RelationshipDerivationResponse(
+                trigger_observation_id=d.trigger_observation_id,
+                correlation_projection_version=d.correlation_projection_version,
+                rule_id=d.rule_id,
+                rule_version=d.rule_version,
+                event_time=d.event_time,
+                confidence=d.confidence,
+                reason_code=d.reason_code,
+                support_relationship_ids=supports,
+                evidence=[{"evidence_id": eid, "role": role} for eid, role in roles],
+            )
+        )
+    return RelationshipLineageResponse(
+        request_id=get_request_id(request),
+        tenant_id=ctx.tenant_id,
+        relationship=_relationship_response(lineage.relationship, review),
+        observations=[
+            RelationshipObservationRef(
+                observation_id=o.observation_id,
+                event_time=o.event_time,
+                source=o.source,
+                sensor_id=o.sensor_id,
+                observation_confidence=o.observation_confidence,
+            )
+            for o in observations[:effective_limit]
+        ],
+        evidence=[
+            RelationshipEvidenceRef(
+                evidence_id=e.evidence_id, first_seen=e.first_seen, last_seen=e.last_seen
+            )
+            for e in evidence[:effective_limit]
+        ],
+        derivations=derivations,
+        truncated=RelationshipLineageTruncation(
+            limit=effective_limit,
+            observations=len(observations) > effective_limit,
+            evidence=len(evidence) > effective_limit,
         ),
     )
