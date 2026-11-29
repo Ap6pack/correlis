@@ -78,6 +78,11 @@ Then open:
 - Built attack scene: `http://localhost:8080/api/v1/scenarios/initial-access-demo/scene`
 - WebSocket replay: `ws://localhost:8080/ws/scenarios/initial-access-demo/replay?speed=10`
 
+With PostgreSQL running and migrated (`make local-setup`, `make local-db`; see
+[LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md)), `make demo` runs the full pipeline: it ingests
+the reference scenario through the collector API, runs the projector worker, and prints the
+persistent Attack Scene together with an analyst token for exploring the operator API.
+
 ## Repository layout
 
 ```text
