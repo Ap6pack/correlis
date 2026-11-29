@@ -412,6 +412,89 @@ class CollectorAuthEventRecord(Base):
     )
 
 
+class OperatorRecord(Base):
+    __tablename__ = "operators"
+
+    operator_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_authenticated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("status IN ('enabled', 'disabled')", name="ck_operators_status"),
+    )
+
+
+class OperatorTenantGrantRecord(Base):
+    __tablename__ = "operator_tenant_grants"
+
+    operator_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("operators.operator_id"), primary_key=True
+    )
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('viewer', 'analyst', 'admin')", name="ck_operator_tenant_grants_role"
+        ),
+        Index("ix_operator_tenant_grants_tenant", "tenant_id", "operator_id"),
+    )
+
+
+class OperatorCredentialRecord(Base):
+    __tablename__ = "operator_credentials"
+
+    credential_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("operators.operator_id"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    token_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    secret_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_operator_credentials_operator", "operator_id"),
+        Index("ix_operator_credentials_expires_at", "expires_at"),
+    )
+
+
+class OperatorAuthEventRecord(Base):
+    __tablename__ = "operator_auth_events"
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    event_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    operator_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    credential_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    tenant_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    required_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_method: Mapped[str] = mapped_column(String(16), nullable=False)
+    request_path: Mapped[str] = mapped_column(String(2048), nullable=False)
+
+    __table_args__ = (
+        Index("ix_operator_auth_events_occurred_at", "occurred_at"),
+        Index("ix_operator_auth_events_operator_occurred", "operator_id", "occurred_at"),
+        Index("ix_operator_auth_events_tenant_occurred", "tenant_id", "occurred_at"),
+        Index("ix_operator_auth_events_outcome_occurred", "outcome", "occurred_at"),
+    )
+
+
 class EntityRecord(Base):
     __tablename__ = "entities"
 
