@@ -199,6 +199,7 @@ from .relationship_actions import (
     RelationshipReview,
     RelationshipReviewStatus,
     get_relationship_review,
+    get_relationship_reviews,
     list_relationship_actions,
 )
 from .relationship_projection import (
@@ -352,6 +353,7 @@ __all__ = [
     "RelationshipReview",
     "RelationshipReviewStatus",
     "get_relationship_review",
+    "get_relationship_reviews",
     "list_relationship_actions",
     "AnalystActionError",
     "IdempotencyKeyReused",

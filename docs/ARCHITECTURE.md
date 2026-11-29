@@ -47,12 +47,13 @@ The target architecture above is the destination, not the current deployment. To
   batch; there is no background worker or scheduler. The durable stream is the
   PostgreSQL ingest sequence; no external broker is used.
 - **Operator access:** operators are a separate principal from collectors, with
-  per-tenant `viewer`/`analyst`/`admin` grants. Granted operators read Attack Scenes
+  per-tenant `viewer`/`analyst`/`admin` grants. Granted operators read Attack Scenes,
+  entities, and relationships (with review status)
   over tenant-scoped HTTP routes using bearer tokens, and analysts record actions
   that the scene projector applies (`contained`, `closed`) and review relationships
   (`confirmed`, `rejected`, `suppressed`).
 - **Not yet built:** raw evidence-content storage, browser sign-in for operators,
-  HTTP query APIs over entities, relationships, and correlations, entity resolution,
+  HTTP APIs for correlation and projector configuration, entity resolution,
   effects of relationship reviews on correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 

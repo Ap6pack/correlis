@@ -39,8 +39,9 @@ authenticated collector ingestion to durable Attack Scenes:
 Not yet built:
 
 - Browser sign-in (OIDC sessions) for operators; operators currently use bearer tokens.
-- HTTP APIs for entities, relationships, and correlations; these are available only
-  through the admin CLI. Attack Scenes are readable over HTTP by granted operators.
+- HTTP APIs for correlation and projector configuration; these are available only
+  through the admin CLI. Entities, relationships, and Attack Scenes are readable over
+  HTTP by granted operators.
 - Effects of relationship reviews on correlation and Attack Scene membership; reviews
   are recorded and reported, but rejected or suppressed edges still participate.
 - A background worker or scheduler; every projector runs as an explicit,
@@ -221,6 +222,37 @@ transitions as `correlis-admin attack-scenes lineage`, without raw observations,
 entity attributes. Responses omit Correlis's global ingest sequence values, because the sequence
 is shared across tenants and would reveal other tenants' ingestion volume; ordering derived from
 it is preserved. An unknown projection version returns an empty list.
+
+### Entity and relationship HTTP API
+
+Operators with the `viewer` role can read a tenant's projected graph:
+
+```bash
+E=http://localhost:8080/api/v1/tenants/tenant-a/entity-projections/1/entities
+R=http://localhost:8080/api/v1/tenants/tenant-a/relationship-projections/1/relationships
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$E?entity_type=asset&limit=50"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$E/asset:web-01"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$E/asset:web-01/lineage?limit=100"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$R?provenance=deterministic&rule_id=COR-SEQ-001"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$R/<relationship-id>"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$R/<relationship-id>/lineage"
+```
+
+- Entity lists filter by `entity_type` and page with `after_entity_id`. Relationship lists filter
+  by `relationship_type`, `provenance`, `rule_id`, `source_entity_id`, and `target_entity_id`, and
+  page with `after_relationship_id`. Both use the `next_after_*` value from the previous page and
+  the same page-size settings as the other routes.
+- Every relationship response includes its current analyst `review` (status, deciding action,
+  time, and operator). A list page computes reviews for all of its items in one scan.
+- Entity lineage returns contributing observations (with role, source, and sensor), evidence IDs,
+  and identity claims. Relationship lineage returns observations, evidence IDs, and each
+  deterministic derivation with its rule, reason code, supporting relationship IDs, and
+  trigger/support evidence roles. Each section is capped by `limit` (at most 499), and
+  `truncated` reports which sections were cut.
+- Entity IDs come from collectors and may contain characters such as `:`; URL-encode them. IDs
+  containing `/` cannot be addressed in a path.
+- As with Attack Scenes, responses omit global ingest sequence values, and missing resources,
+  other tenants, and wrong projection versions return the same `404`.
 
 ### Analyst actions on Attack Scenes
 
