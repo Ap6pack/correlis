@@ -54,7 +54,7 @@ The target architecture above is the destination, not the current deployment. To
   (`confirmed`, `rejected`, `suppressed`).
 - **Not yet built:** raw evidence-content storage, browser sign-in for operators,
   HTTP APIs for correlation and projector configuration, entity resolution,
-  effects of relationship reviews on correlation and scenes, case/export integrations, the optional AI analyst service, and the
+  pruning disputed edges from correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 
 ## Core components
@@ -383,3 +383,10 @@ relationship IDs are deterministic across graph versions, one review covers the 
 relationship projection version and is unaffected by rebuilds. Provenance on the edge itself is
 not rewritten; the analyst-confirmed and analyst-rejected provenance classes are expressed as
 this review status.
+
+Attack Scenes surface reviews as annotations rather than as changes to scene truth. For each
+scene, `get_scene_review_summaries` reads member relationship IDs from
+`attack_scene_relationships` and folds their reviews, reporting whether the scene is disputed
+and the review status of its root edge (encoded in the `correlis-root-chain` scene ID). Scene
+membership and state are unaffected, so the scene projector stays a pure function of the
+observation stream and the correlation graph.

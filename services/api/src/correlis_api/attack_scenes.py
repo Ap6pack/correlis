@@ -25,7 +25,11 @@ from correlis_store import (
     SceneActionError,
     SceneActionNotApplicable,
     SceneNotFound,
+    SceneReviewSummary,
+    get_relationship_reviews,
+    get_scene_review_summaries,
     list_scene_actions,
+    summarize_scene_reviews,
 )
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -34,6 +38,7 @@ from sqlalchemy.orm import Session
 from .dependencies import get_database_session
 from .operator_auth import NOT_FOUND, get_authenticated_operator, require_tenant_role
 from .pagination import PaginationCursorError, decode_cursor, encode_cursor
+from .relationships import RelationshipReviewResponse, review_response
 from .request_context import get_request_id
 
 PROJECTION_VERSION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
@@ -50,6 +55,20 @@ Viewer = Annotated[OperatorTenantContext, Depends(require_tenant_role(OperatorRo
 Analyst = Annotated[OperatorTenantContext, Depends(require_tenant_role(OperatorRole.ANALYST))]
 
 
+class SceneReviewSummaryResponse(BaseModel):
+    """Analyst review annotations; they never change scene membership or state."""
+
+    disputed: bool
+    root_relationship_id: str | None
+    root_review_status: str | None
+    root_disputed: bool
+    relationship_count: int
+    confirmed: int
+    rejected: int
+    suppressed: int
+    unreviewed: int
+
+
 class AttackSceneResponse(BaseModel):
     scene_id: str
     projection_version: str
@@ -63,6 +82,7 @@ class AttackSceneResponse(BaseModel):
     uncertainty: list[str]
     created_at: datetime
     updated_at: datetime
+    review_summary: SceneReviewSummaryResponse
 
 
 class AttackScenePageMetadata(BaseModel):
@@ -97,6 +117,7 @@ class SceneRelationshipMember(BaseModel):
     relationship_projection_version: str
     first_seen: datetime
     last_seen: datetime
+    review: RelationshipReviewResponse
 
 
 class SceneObservationMember(BaseModel):
@@ -122,7 +143,23 @@ class AttackSceneLineageResponse(BaseModel):
     state_transitions: list[SceneStateTransition]
 
 
-def _scene(scene: ProjectedAttackScene) -> AttackSceneResponse:
+def _summary(summary: SceneReviewSummary) -> SceneReviewSummaryResponse:
+    return SceneReviewSummaryResponse(
+        disputed=summary.disputed,
+        root_relationship_id=summary.root_relationship_id,
+        root_review_status=(
+            summary.root_review_status.value if summary.root_review_status else None
+        ),
+        root_disputed=summary.root_disputed,
+        relationship_count=summary.relationship_count,
+        confirmed=summary.confirmed,
+        rejected=summary.rejected,
+        suppressed=summary.suppressed,
+        unreviewed=summary.unreviewed,
+    )
+
+
+def _scene(scene: ProjectedAttackScene, summary: SceneReviewSummary) -> AttackSceneResponse:
     return AttackSceneResponse(
         scene_id=scene.scene_id,
         projection_version=scene.projection_version,
@@ -136,14 +173,18 @@ def _scene(scene: ProjectedAttackScene) -> AttackSceneResponse:
         uncertainty=list(scene.uncertainty),
         created_at=scene.created_at,
         updated_at=scene.updated_at,
+        review_summary=_summary(summary),
     )
 
 
-def _lineage(request_id: str, tenant_id: str, lineage: AttackSceneLineage):
+def _lineage(session: Session, request_id: str, tenant_id: str, lineage: AttackSceneLineage):
+    member_ids = [r.relationship_id for r in lineage.relationships]
+    reviews = get_relationship_reviews(session, tenant_id=tenant_id, relationship_ids=member_ids)
+    summary = summarize_scene_reviews(lineage.scene.scene_id, member_ids, reviews)
     return AttackSceneLineageResponse(
         request_id=request_id,
         tenant_id=tenant_id,
-        scene=_scene(lineage.scene),
+        scene=_scene(lineage.scene, summary),
         entities=[
             SceneEntityMember(
                 entity_id=e.entity_id,
@@ -159,6 +200,7 @@ def _lineage(request_id: str, tenant_id: str, lineage: AttackSceneLineage):
                 relationship_projection_version=r.relationship_projection_version,
                 first_seen=r.first_seen,
                 last_seen=r.last_seen,
+                review=review_response(reviews[r.relationship_id]),
             )
             for r in lineage.relationships
         ],
@@ -198,10 +240,16 @@ def list_attack_scenes(
         after_scene_id=after_scene_id,
         limit=effective_limit,
     )
+    summaries = get_scene_review_summaries(
+        session,
+        projection_version=projection_version,
+        tenant_id=ctx.tenant_id,
+        scene_ids=[s.scene_id for s in page.items],
+    )
     return AttackSceneListResponse(
         request_id=get_request_id(request),
         tenant_id=ctx.tenant_id,
-        items=[_scene(s) for s in page.items],
+        items=[_scene(s, summaries[s.scene_id]) for s in page.items],
         page=AttackScenePageMetadata(
             limit=effective_limit,
             returned=len(page.items),
@@ -224,8 +272,16 @@ def get_attack_scene(
     )
     if scene is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
+    summary = get_scene_review_summaries(
+        session,
+        projection_version=projection_version,
+        tenant_id=ctx.tenant_id,
+        scene_ids=[scene_id],
+    )[scene_id]
     return AttackSceneReadResponse(
-        request_id=get_request_id(request), tenant_id=ctx.tenant_id, scene=_scene(scene)
+        request_id=get_request_id(request),
+        tenant_id=ctx.tenant_id,
+        scene=_scene(scene, summary),
     )
 
 
@@ -242,7 +298,7 @@ def get_attack_scene_lineage(
     )
     if lineage is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
-    return _lineage(get_request_id(request), ctx.tenant_id, lineage)
+    return _lineage(session, get_request_id(request), ctx.tenant_id, lineage)
 
 
 class SceneActionRequest(BaseModel):

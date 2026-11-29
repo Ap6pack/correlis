@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -352,3 +353,87 @@ def test_relationship_action_api(api):
     }
     assert untouched["items"] == []
     assert client.get(_url(rel, version="9"), headers=tokens["viewer"]).status_code == 404
+
+
+def _scene_url(suffix=""):
+    return "/api/v1/tenants/demo/attack-scene-projections/1/scenes" + suffix
+
+
+def test_scene_review_summaries_annotate_without_changing_scenes(api, capsys):
+    from correlis_store import (
+        get_scene_review_summaries,
+        scene_root_relationship_id,
+    )
+
+    client, tokens, pipeline = api
+    sf, root = pipeline["sf"], pipeline["exploited"]
+    viewer = tokens["viewer"]
+    (scene,) = AttackSceneRepository(sf).list_scenes(projection_version="1", tenant_id="demo")
+    assert scene_root_relationship_id(scene.scene_id) == root
+
+    before = client.get(_scene_url(), headers=viewer).json()["items"][0]["review_summary"]
+    members = before["relationship_count"]
+    assert members >= 3
+    assert before == {
+        "disputed": False,
+        "root_relationship_id": root,
+        "root_review_status": "unreviewed",
+        "root_disputed": False,
+        "relationship_count": members,
+        "confirmed": 0,
+        "rejected": 0,
+        "suppressed": 0,
+        "unreviewed": members,
+    }
+
+    _record(sf, root, OperationalActionType.REJECT_RELATIONSHIP, reason="Authorized pen test")
+    _record(sf, pipeline["observed"], OperationalActionType.CONFIRM_RELATIONSHIP)
+    _run_all()
+    capsys.readouterr()
+
+    listed = client.get(_scene_url(), headers=viewer).json()["items"][0]
+    assert listed["state"] == "confirmed", "annotations never change scene state"
+    summary = listed["review_summary"]
+    assert summary["disputed"] is True and summary["root_disputed"] is True
+    assert summary["root_review_status"] == "rejected"
+    assert (summary["rejected"], summary["confirmed"], summary["unreviewed"]) == (
+        1,
+        1,
+        members - 2,
+    )
+    detail = client.get(_scene_url(f"/{scene.scene_id}"), headers=viewer).json()["scene"]
+    assert detail["review_summary"] == summary
+
+    lineage = client.get(_scene_url(f"/{scene.scene_id}/lineage"), headers=viewer).json()
+    assert lineage["scene"]["review_summary"] == summary
+    statuses = {r["relationship_id"]: r["review"]["status"] for r in lineage["relationships"]}
+    assert statuses[root] == "rejected"
+    assert statuses[pipeline["observed"]] == "confirmed"
+    assert len(statuses) == members
+    assert "ingest_sequence" not in json.dumps(lineage)
+
+    other = get_scene_review_summaries(
+        sf, projection_version="9", tenant_id="demo", scene_ids=[scene.scene_id]
+    )[scene.scene_id]
+    assert other.relationship_count == 0 and other.root_review_status is None
+    assert (
+        get_scene_review_summaries(sf, projection_version="1", tenant_id="demo", scene_ids=[]) == {}
+    )
+
+
+def test_summarize_scene_reviews_unit():
+    from correlis_store import RelationshipReview, summarize_scene_reviews
+
+    def review(status):
+        return RelationshipReview(status, None)
+
+    reviews = {
+        "a": review(RelationshipReviewStatus.SUPPRESSED),
+        "b": review(RelationshipReviewStatus.UNREVIEWED),
+    }
+    s = summarize_scene_reviews("scene:a", ["a", "b", "a"], reviews)
+    assert (s.relationship_count, s.suppressed, s.unreviewed) == (2, 1, 1)
+    assert s.disputed and s.root_disputed and s.root_relationship_id == "a"
+    no_root = summarize_scene_reviews("scene:zzz", ["b"], reviews)
+    assert no_root.root_relationship_id is None and not no_root.disputed
+    assert summarize_scene_reviews("other-format", [], {}).root_review_status is None
