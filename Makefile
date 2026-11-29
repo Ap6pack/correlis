@@ -2,6 +2,7 @@ PYTHON ?= python3
 VENV ?= .venv
 PIP := $(VENV)/bin/pip
 PY := $(VENV)/bin/python
+CORRELIS_WORKER_SCENE_VERSION ?= 1
 PYTHONPATH := packages/correlis-schema/src:packages/correlis-ontology/src:packages/correlis-store/src:services/api/src
 ENV_FILE := .env
 
@@ -14,7 +15,7 @@ CORRELIS_HOST ?= 0.0.0.0
 CORRELIS_PORT ?= 8080
 CORRELIS_BASE_URL ?= http://localhost:$(CORRELIS_PORT)
 
-.PHONY: install local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate
+.PHONY: install local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate worker
 
 install:
 	$(PYTHON) -m venv $(VENV)
@@ -81,6 +82,10 @@ db-up:
 db-down:
 	docker compose down
 
+
+worker:
+	@if [ -z "$$CORRELIS_DATABASE_URL" ]; then echo "CORRELIS_DATABASE_URL is required"; exit 1; fi
+	PYTHONPATH=$(PYTHONPATH) $(PY) -m correlis_api.admin worker run --attack-scene-version $(CORRELIS_WORKER_SCENE_VERSION)
 
 migrate:
 	@if [ -z "$$CORRELIS_DATABASE_URL" ]; then echo "CORRELIS_DATABASE_URL is required"; exit 1; fi
