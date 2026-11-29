@@ -48,10 +48,11 @@ The target architecture above is the destination, not the current deployment. To
   PostgreSQL ingest sequence; no external broker is used.
 - **Operator access:** operators are a separate principal from collectors, with
   per-tenant `viewer`/`analyst`/`admin` grants. Granted operators read Attack Scenes
-  over tenant-scoped HTTP routes using bearer tokens.
+  over tenant-scoped HTTP routes using bearer tokens, and analysts record actions
+  that the scene projector applies (`contained`, `closed`).
 - **Not yet built:** raw evidence-content storage, browser sign-in for operators,
   HTTP query APIs over entities, relationships, and correlations, entity resolution,
-  analyst-driven scene state transitions, case/export integrations, the optional AI analyst service, and the
+  analyst actions on relationships, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 
 ## Core components
@@ -305,8 +306,8 @@ merged. Endpoint entities and durable relationship-observation lineage are the o
 eligible context.
 
 The policy advances `observed` on exploit and `confirmed` on compromise; lateral
-movement does not advance beyond `confirmed`, and `contained`/`closed` require future
-attributable actions. Execution remains operator-controlled through the CLI, and AI has no membership or state role.
+movement does not advance beyond `confirmed`, and `contained`/`closed` come only from
+attributable analyst actions (see the operator authorization boundary). Execution remains operator-controlled through the CLI, and AI has no membership or state role.
 
 ## Read-only Attack Scene membership planning
 
@@ -347,5 +348,19 @@ test walks the application's routes, cross-checked against the OpenAPI schema, a
 tenant route lacks the guard.
 
 The read-only Attack Scene routes (list, detail, lineage) mirror the admin CLI reads but omit
-global ingest sequence values, which are shared across tenants. Browser sessions (OIDC) and
-analyst-action routes are future work.
+global ingest sequence values, which are shared across tenants. Browser sessions (OIDC) are
+future work.
+
+Analysts (`analyst` role or higher) record scene actions through
+`POST .../scenes/{scene_id}/actions`. The API never edits a scene. It validates the action
+against the scene's current projected state, builds an ontology-validated `OperationalAction`
+with a server-generated `analyst_note` evidence reference (the SHA-256 of the reason), converts
+it to an `analyst_action` observation with the reserved source `correlis.action`, and appends it
+through the durable ingest sequence. When the Attack Scene projector reaches that observation it
+re-checks the transition rule against the state at that point: `mark_contained` moves `observed`
+or `confirmed` to `contained`, and `close_scene` moves any open state to `closed`. It records the
+transition with the action observation as trigger, or changes nothing if the rule no longer
+applies; analyst input never makes the projector fail. Scene state therefore remains a pure
+function of the observation stream and rebuilds identically in a new projection version.
+Collector ingestion rejects `analyst_action` observations and collectors cannot use the
+`correlis.action` source, so only this path can produce state-changing actions.

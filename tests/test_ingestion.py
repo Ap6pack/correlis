@@ -243,3 +243,26 @@ def test_batch_prevalidation_and_size_limit_write_nothing(app_client):
     assert response.json()["detail"]["item_index"] == 1
     with factory() as session:
         assert ObservationRepository(session).get("tenant-a", "obs-good") is None
+
+
+def test_collectors_cannot_ingest_analyst_actions(app_client):
+    from correlis_schema import EventClass
+
+    client, _, token = app_client
+    forged = observation(id="forged-action").model_copy(
+        update={"event_class": EventClass.ANALYST_ACTION, "activity": "close_scene"}
+    )
+    response = client.post(
+        "/api/v1/observations",
+        content=forged.model_dump_json(),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "collector_event_class_not_allowed"
+    batch = client.post(
+        "/api/v1/observations/batch",
+        json={"observations": [forged.model_dump(mode="json")]},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert batch.status_code == 403
+    assert batch.json()["detail"]["item_index"] == 0

@@ -10,20 +10,26 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated
 
-from correlis_schema import IncidentState
+from correlis_schema import IncidentState, OperationalActionType
 from correlis_store import (
+    SCENE_ACTION_TYPES,
+    AttackSceneActionRecorder,
     AttackSceneLineage,
     AttackSceneRepository,
+    AuthenticatedOperatorPrincipal,
     OperatorRole,
     OperatorTenantContext,
     ProjectedAttackScene,
+    SceneActionError,
+    SceneActionNotApplicable,
+    SceneNotFound,
 )
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .dependencies import get_database_session
-from .operator_auth import NOT_FOUND, require_tenant_role
+from .operator_auth import NOT_FOUND, get_authenticated_operator, require_tenant_role
 from .request_context import get_request_id
 
 PROJECTION_VERSION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
@@ -37,6 +43,7 @@ router = APIRouter(
 ProjectionVersion = Annotated[str, Path(pattern=PROJECTION_VERSION_PATTERN)]
 SceneId = Annotated[str, Path(pattern=SCENE_ID_PATTERN)]
 Viewer = Annotated[OperatorTenantContext, Depends(require_tenant_role(OperatorRole.VIEWER))]
+Analyst = Annotated[OperatorTenantContext, Depends(require_tenant_role(OperatorRole.ANALYST))]
 
 
 class AttackSceneResponse(BaseModel):
@@ -232,3 +239,99 @@ def get_attack_scene_lineage(
     if lineage is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     return _lineage(get_request_id(request), ctx.tenant_id, lineage)
+
+
+class SceneActionRequest(BaseModel):
+    type: OperationalActionType
+    reason: str = Field(min_length=1, max_length=4096)
+    evidence_ids: list[str] = Field(default_factory=list, max_length=20)
+    details: dict[str, str] = Field(default_factory=dict, max_length=20)
+
+
+class RecordedSceneActionBody(BaseModel):
+    id: str
+    type: OperationalActionType
+    scene_id: str
+    observation_id: str
+    occurred_at: datetime
+    evidence_ids: list[str]
+
+
+class SceneActionResponse(BaseModel):
+    request_id: str
+    tenant_id: str
+    action: RecordedSceneActionBody
+    scene_state: IncidentState
+    pending_state: IncidentState | None
+
+
+@router.post(
+    "/scenes/{scene_id}/actions",
+    response_model=SceneActionResponse,
+    status_code=202,
+)
+def record_attack_scene_action(
+    request: Request,
+    body: SceneActionRequest,
+    ctx: Analyst,
+    principal: Annotated[AuthenticatedOperatorPrincipal, Depends(get_authenticated_operator)],
+    session: Annotated[Session, Depends(get_database_session)],
+    projection_version: ProjectionVersion,
+    scene_id: SceneId,
+) -> SceneActionResponse:
+    """Record an analyst action on a scene as an immutable ``analyst_action`` observation.
+
+    State-changing actions (``mark_contained``, ``close_scene``) take effect when the
+    Attack Scene projector next runs; ``pending_state`` reports the expected result.
+    """
+
+    if body.type not in SCENE_ACTION_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "scene_action_type_not_allowed",
+                "message": "This action type is not accepted on attack scenes.",
+                "allowed": sorted(t.value for t in SCENE_ACTION_TYPES),
+            },
+        )
+    try:
+        recorded = AttackSceneActionRecorder(session).record(
+            ctx,
+            operator_display_name=principal.display_name,
+            projection_version=projection_version,
+            scene_id=scene_id,
+            action_type=body.type,
+            reason=body.reason,
+            evidence_ids=body.evidence_ids,
+            details=body.details,
+        )
+    except SceneNotFound as exc:
+        raise HTTPException(status_code=404, detail=NOT_FOUND) from exc
+    except SceneActionNotApplicable as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "scene_state": exc.current_state.value,
+            },
+        ) from exc
+    except SceneActionError as exc:
+        raise HTTPException(
+            status_code=422, detail={"code": exc.code, "message": str(exc)}
+        ) from exc
+    action = recorded.action
+    return SceneActionResponse(
+        request_id=get_request_id(request),
+        tenant_id=ctx.tenant_id,
+        action=RecordedSceneActionBody(
+            id=action.id,
+            type=action.type,
+            scene_id=scene_id,
+            observation_id=recorded.observation.id,
+            occurred_at=action.occurred_at,
+            evidence_ids=[e.id for e in action.evidence],
+        ),
+        scene_state=recorded.scene_state,
+        pending_state=recorded.pending_state,
+    )

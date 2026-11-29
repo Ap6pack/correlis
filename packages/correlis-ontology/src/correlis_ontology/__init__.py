@@ -1,4 +1,4 @@
-from .actions import operational_action_to_observation
+from .actions import ANALYST_ACTION_SOURCE, operational_action_to_observation
 from .core import ACTION_DEFINITIONS, CORE_ONTOLOGY, ENTITY_DEFINITIONS, RELATIONSHIP_DEFINITIONS
 from .definitions import (
     ActionTypeDefinition,
@@ -24,4 +24,5 @@ __all__ = [
     "OntologyValidationError",
     "OntologyRegistry",
     "operational_action_to_observation",
+    "ANALYST_ACTION_SOURCE",
 ]
