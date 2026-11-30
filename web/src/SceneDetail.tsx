@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Role, type SceneAction, type SceneLineage, type SceneState } from "./api";
 import { formatTime, label } from "./format";
 import { newIdempotencyKey } from "./idempotency";
+import { changed, LiveIndicator, SCENE_DETAIL_REFRESH_MS, useLive, usePolling } from "./live";
 import { href } from "./router";
 import { SceneGraph } from "./SceneGraph";
 import { SceneTimeline } from "./SceneTimeline";
@@ -69,24 +70,35 @@ export function SceneDetail({
   const [actions, setActions] = useState<SceneAction[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [live, setLive] = useLive();
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const [l, a] = await Promise.all([
-        api.lineage(tenant, version, sceneId),
-        api.actions(tenant, version, sceneId),
-      ]);
-      setLineage(l);
-      setActions(a.items);
-    } catch (err) {
-      setError(err instanceof ApiError && err.status === 404 ? "Scene not found." : "Could not load the scene.");
-    }
-  }, [tenant, version, sceneId]);
+  const load = useCallback(
+    async (background = false) => {
+      if (!background) setError(null);
+      try {
+        const [l, a] = await Promise.all([
+          api.lineage(tenant, version, sceneId),
+          api.actions(tenant, version, sceneId),
+        ]);
+        setLineage((current) => (changed(current, l) ? l : current));
+        setActions((current) => (changed(current, a.items) ? a.items : current));
+        setUpdatedAt(Date.now());
+        setRefreshFailed(false);
+      } catch (err) {
+        if (background) setRefreshFailed(true);
+        else setError(err instanceof ApiError && err.status === 404 ? "Scene not found." : "Could not load the scene.");
+      }
+    },
+    [tenant, version, sceneId],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  usePolling(() => load(true), SCENE_DETAIL_REFRESH_MS, live && error === null);
 
   const record = async (type: string, reason: string) => {
     setNotice(null);
@@ -111,9 +123,10 @@ export function SceneDetail({
 
   return (
     <section>
-      <p>
+      <div className="toolbar">
         <a href={href({ name: "scenes", tenant })}>← All scenes</a>
-      </p>
+        <LiveIndicator live={live} onToggle={setLive} updatedAt={updatedAt} failed={refreshFailed} />
+      </div>
       <h2>{scene.title}</h2>
       <p>
         <span className={`badge state-${scene.state}`}>{label(scene.state)}</span>{" "}
