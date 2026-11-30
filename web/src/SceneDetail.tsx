@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Role, type SceneAction, type SceneLineage, type SceneState } from "./api";
 import { formatTime, label } from "./format";
+import { newIdempotencyKey } from "./idempotency";
 import { href } from "./router";
 
 const CAN_CONTAIN: SceneState[] = ["observed", "confirmed"];
 const CAN_CLOSE: SceneState[] = ["observed", "confirmed", "contained"];
-
-function newIdempotencyKey(): string {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
 
 function ActionForm({
   state,
@@ -95,12 +90,12 @@ export function SceneDetail({
     setNotice(null);
     try {
       const result = await api.recordAction(tenant, version, sceneId, { type, reason }, newIdempotencyKey());
+      await load();
       setNotice(
         result.pending_state
           ? `Recorded. The scene becomes ${label(result.pending_state)} when the projector next runs.`
           : "Recorded.",
       );
-      await load();
     } catch (err) {
       setNotice(err instanceof ApiError ? `Not recorded: ${err.message}` : "Not recorded.");
     }
@@ -162,7 +157,9 @@ export function SceneDetail({
           <ul>
             {lineage.relationships.map((r) => (
               <li key={r.relationship_id}>
-                <code>{r.relationship_id}</code>{" "}
+                <a href={href({ name: "relationship", tenant, relationshipId: r.relationship_id })}>
+                  <code>{r.relationship_id}</code>
+                </a>{" "}
                 <span className={`badge review-${r.review.status}`}>{label(r.review.status)}</span>
               </li>
             ))}
@@ -173,7 +170,9 @@ export function SceneDetail({
           <ul>
             {lineage.entities.map((e) => (
               <li key={e.entity_id}>
-                <code>{e.entity_id}</code>
+                <a href={href({ name: "entity", tenant, entityId: e.entity_id })}>
+                  <code>{e.entity_id}</code>
+                </a>
               </li>
             ))}
           </ul>

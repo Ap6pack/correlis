@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { api, ApiError, signInUrl, type Me } from "./api";
 import { href, useRoute } from "./router";
 import { SceneDetail } from "./SceneDetail";
+import { EntityDetail } from "./EntityDetail";
+import { RelationshipDetail, RelationshipList } from "./Relationships";
 import { SceneList } from "./SceneList";
+import { TenantNav } from "./TenantNav";
 
 const PROJECTION_VERSION = "1";
 
@@ -53,6 +56,19 @@ export function App() {
     content = <SceneDetail tenant={route.tenant} version={PROJECTION_VERSION} sceneId={route.sceneId} role={role(route.tenant)} />;
   } else if (route.name === "scenes") {
     content = <SceneList tenant={route.tenant} version={PROJECTION_VERSION} />;
+  } else if (route.name === "relationships") {
+    content = <RelationshipList tenant={route.tenant} version={PROJECTION_VERSION} />;
+  } else if (route.name === "relationship") {
+    content = (
+      <RelationshipDetail
+        tenant={route.tenant}
+        version={PROJECTION_VERSION}
+        relationshipId={route.relationshipId}
+        role={role(route.tenant)}
+      />
+    );
+  } else if (route.name === "entity") {
+    content = <EntityDetail tenant={route.tenant} version={PROJECTION_VERSION} entityId={route.entityId} />;
   } else if (me.tenants.length === 0) {
     content = <p className="muted">You have no tenant access yet. Ask an administrator for a grant.</p>;
   } else {
@@ -81,7 +97,10 @@ export function App() {
           Sign out
         </button>
       </header>
-      <main>{content}</main>
+      <main>
+        {route.name !== "home" && <TenantNav tenant={route.tenant} active={route.name} />}
+        {content}
+      </main>
     </>
   );
 }

@@ -57,3 +57,8 @@ button, .button { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; bor
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 .reason { color: var(--muted); white-space: pre-wrap; }
 code { font-size: 0.85em; overflow-wrap: anywhere; }
+.tabs { display: flex; gap: 1rem; align-items: baseline; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; margin-bottom: 1rem; }
+.tabs a[aria-current="page"] { font-weight: 600; color: var(--fg); text-decoration: none; }
+dl div { display: flex; gap: 0.5rem; }
+dt { color: var(--muted); min-width: 6rem; }
+dd { margin: 0; }
