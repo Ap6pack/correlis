@@ -54,9 +54,9 @@ The target architecture above is the destination, not the current deployment. To
   that the scene projector applies (`contained`, `closed`) and review relationships
   (`confirmed`, `rejected`, `suppressed`).
 - **Web app:** an initial React and TypeScript investigation app (`web/`) served at `/app`
-  covers sign-in, scene lists and detail, review annotations, scene actions, relationship and
-  entity exploration, and relationship review.
-- **Not yet built:** raw evidence-content storage, graph and timeline views,
+  covers sign-in, scene lists and detail with an attack graph and timeline, review
+  annotations, scene actions, relationship and entity exploration, and relationship review.
+- **Not yet built:** raw evidence-content storage, live updates in the web app,
   HTTP APIs for correlation and projector configuration, entity resolution,
   pruning disputed edges from correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.

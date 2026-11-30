@@ -3,6 +3,8 @@ import { api, ApiError, type Role, type SceneAction, type SceneLineage, type Sce
 import { formatTime, label } from "./format";
 import { newIdempotencyKey } from "./idempotency";
 import { href } from "./router";
+import { SceneGraph } from "./SceneGraph";
+import { SceneTimeline } from "./SceneTimeline";
 
 const CAN_CONTAIN: SceneState[] = ["observed", "confirmed"];
 const CAN_CLOSE: SceneState[] = ["observed", "confirmed", "contained"];
@@ -121,6 +123,15 @@ export function SceneDetail({
         </span>
       </p>
       {scene.summary && <p>{scene.summary}</p>}
+
+      <div className="panel">
+        <h3>Attack graph</h3>
+        <SceneGraph tenant={tenant} lineage={lineage} />
+      </div>
+      <div className="panel">
+        <h3>Timeline</h3>
+        <SceneTimeline lineage={lineage} />
+      </div>
 
       <div className="grid">
         <div className="panel">

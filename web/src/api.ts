@@ -56,15 +56,30 @@ export interface RelationshipReview {
   operator_id: string | null;
 }
 
+export interface SceneEntity {
+  entity_id: string;
+  first_seen: string;
+  last_seen: string;
+  entity_type?: string | null;
+  label?: string | null;
+}
+
+export interface SceneRelationship {
+  relationship_id: string;
+  first_seen: string;
+  last_seen: string;
+  review: RelationshipReview;
+  relationship_type?: string | null;
+  provenance?: string | null;
+  rule_id?: string | null;
+  source_entity_id?: string | null;
+  target_entity_id?: string | null;
+}
+
 export interface SceneLineage {
   scene: Scene;
-  entities: { entity_id: string; first_seen: string; last_seen: string }[];
-  relationships: {
-    relationship_id: string;
-    first_seen: string;
-    last_seen: string;
-    review: RelationshipReview;
-  }[];
+  entities: SceneEntity[];
+  relationships: SceneRelationship[];
   observations: { observation_id: string; event_time: string }[];
   state_transitions: {
     trigger_observation_id: string;

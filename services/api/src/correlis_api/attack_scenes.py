@@ -18,10 +18,13 @@ from correlis_store import (
     AttackSceneLineage,
     AttackSceneRepository,
     AuthenticatedOperatorPrincipal,
+    EntityRepository,
     IdempotencyKeyReused,
     OperatorRole,
     OperatorTenantContext,
     ProjectedAttackScene,
+    ProjectedRelationship,
+    RelationshipRepository,
     SceneActionError,
     SceneActionNotApplicable,
     SceneNotFound,
@@ -110,6 +113,8 @@ class SceneEntityMember(BaseModel):
     entity_projection_version: str
     first_seen: datetime
     last_seen: datetime
+    entity_type: str | None = None
+    label: str | None = None
 
 
 class SceneRelationshipMember(BaseModel):
@@ -118,6 +123,11 @@ class SceneRelationshipMember(BaseModel):
     first_seen: datetime
     last_seen: datetime
     review: RelationshipReviewResponse
+    relationship_type: str | None = None
+    provenance: str | None = None
+    rule_id: str | None = None
+    source_entity_id: str | None = None
+    target_entity_id: str | None = None
 
 
 class SceneObservationMember(BaseModel):
@@ -177,10 +187,30 @@ def _scene(scene: ProjectedAttackScene, summary: SceneReviewSummary) -> AttackSc
     )
 
 
+def _edge_fields(edge: ProjectedRelationship | None) -> dict[str, str | None]:
+    if edge is None:
+        return {}
+    return {
+        "relationship_type": str(edge.relationship_type),
+        "provenance": str(edge.provenance),
+        "rule_id": edge.rule_id,
+        "source_entity_id": edge.source_entity_id,
+        "target_entity_id": edge.target_entity_id,
+    }
+
+
 def _lineage(session: Session, request_id: str, tenant_id: str, lineage: AttackSceneLineage):
     member_ids = [r.relationship_id for r in lineage.relationships]
     reviews = get_relationship_reviews(session, tenant_id=tenant_id, relationship_ids=member_ids)
     summary = summarize_scene_reviews(lineage.scene.scene_id, member_ids, reviews)
+    edges = RelationshipRepository(session).get_relationships(
+        lineage.scene.relationship_projection_version, tenant_id, member_ids
+    )
+    nodes = EntityRepository(session).get_entities(
+        lineage.scene.entity_projection_version,
+        tenant_id,
+        [e.entity_id for e in lineage.entities],
+    )
     return AttackSceneLineageResponse(
         request_id=request_id,
         tenant_id=tenant_id,
@@ -191,6 +221,8 @@ def _lineage(session: Session, request_id: str, tenant_id: str, lineage: AttackS
                 entity_projection_version=e.entity_projection_version,
                 first_seen=e.first_seen,
                 last_seen=e.last_seen,
+                entity_type=str(nodes[e.entity_id].entity_type) if e.entity_id in nodes else None,
+                label=nodes[e.entity_id].label if e.entity_id in nodes else None,
             )
             for e in lineage.entities
         ],
@@ -201,6 +233,7 @@ def _lineage(session: Session, request_id: str, tenant_id: str, lineage: AttackS
                 first_seen=r.first_seen,
                 last_seen=r.last_seen,
                 review=review_response(reviews[r.relationship_id]),
+                **_edge_fields(edges.get(r.relationship_id)),
             )
             for r in lineage.relationships
         ],

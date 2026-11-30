@@ -437,3 +437,26 @@ def test_summarize_scene_reviews_unit():
     no_root = summarize_scene_reviews("scene:zzz", ["b"], reviews)
     assert no_root.root_relationship_id is None and not no_root.disputed
     assert summarize_scene_reviews("other-format", [], {}).root_review_status is None
+
+
+def test_scene_lineage_includes_graph_fields(api):
+    from correlis_store import EntityRepository
+
+    client, tokens, pipeline = api
+    sf = pipeline["sf"]
+    (scene,) = AttackSceneRepository(sf).list_scenes(projection_version="1", tenant_id="demo")
+    lineage = client.get(_scene_url(f"/{scene.scene_id}/lineage"), headers=tokens["viewer"]).json()
+    entity_ids = {e["entity_id"] for e in lineage["entities"]}
+    assert all(e["entity_type"] and e["label"] for e in lineage["entities"])
+    for edge in lineage["relationships"]:
+        assert edge["relationship_type"] and edge["provenance"]
+        assert {edge["source_entity_id"], edge["target_entity_id"]} <= entity_ids
+    exploited = next(e for e in lineage["relationships"] if e["relationship_type"] == "exploited")
+    assert (exploited["provenance"], exploited["rule_id"]) == ("deterministic", "COR-SEQ-001")
+    assert "ingest_sequence" not in json.dumps(lineage)
+
+    rels = RelationshipRepository(sf)
+    assert rels.get_relationships("1", "demo", []) == {}
+    assert rels.get_relationships("1", "demo", ["f" * 32]) == {}
+    assert set(rels.get_relationships("1", "other", [pipeline["exploited"]])) == set()
+    assert EntityRepository(sf).get_entities("9", "demo", entity_ids) == {}
