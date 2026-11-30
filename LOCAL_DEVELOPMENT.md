@@ -127,6 +127,21 @@ routes. Each run issues fresh collector and operator tokens that expire after on
 they are for local use only. To keep projections current while you experiment, for
 example after recording an analyst action, run `make worker` in another terminal.
 
+## Run the web app
+
+The investigation app in `web/` needs Node.js 20 or newer:
+
+```bash
+make web-install
+make web-build      # the API serves web/dist at http://localhost:8080/app/
+make web-dev        # or: Vite on http://localhost:5173/app/ with /api and /auth proxied
+make web-test
+```
+
+Signing in requires OIDC settings (see the README's "Browser sign-in (OIDC)" section) and an
+identity linked with `correlis-admin operators link-oidc`. For plain-http local development, set
+`CORRELIS_SESSION_COOKIE_SECURE=false`, because browsers do not send `Secure` cookies over http.
+
 ## Run the automated tests
 
 SQLite-backed unit and API tests:

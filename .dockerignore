@@ -15,3 +15,5 @@
 docs
 tests
 scripts
+web/node_modules
+web/dist

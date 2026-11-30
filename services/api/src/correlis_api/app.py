@@ -54,6 +54,7 @@ from .scenarios import ScenarioNotFoundError, ScenarioRepository
 from .scene import SceneBuilder, build_scene
 from .settings import Settings
 from .stream_connections import ObservationStreamConnectionLimiter
+from .web_app import mount_web_app
 
 
 class LiveHealthResponse(BaseModel):
@@ -261,6 +262,7 @@ def create_app(
     api.include_router(relationships_router)
     api.include_router(entities_router)
     api.include_router(auth_router)
+    mount_web_app(api, resolved_settings.web_dir)
 
     @api.get("/health", response_model=LiveHealthResponse)
     async def health() -> LiveHealthResponse:

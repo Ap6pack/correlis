@@ -38,7 +38,8 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- A web user interface; operators sign in from a browser (OIDC) but use the HTTP API.
+- Web UI views beyond Attack Scenes (entity and relationship exploration, relationship
+  review, graph and timeline visualizations).
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
@@ -169,6 +170,30 @@ The API exposes three health-check endpoints:
 - `GET /health/ready` reports whether the API is ready for database-backed operational endpoints by checking that PostgreSQL is configured, reachable, and at the expected Alembic migration head.
 
 Readiness checks never create tables or run migrations. Operators must run `make migrate` as a separate deployment step before expecting readiness to pass. Scenario endpoints remain usable as reference functionality, but later operational endpoints will require readiness.
+
+## Investigation web app
+
+`web/` is a React and TypeScript application (Vite) for operators. The API serves its build at
+`/app` when `CORRELIS_WEB_DIR` (default `./web/dist`) contains one, and the container image
+includes it. It currently provides:
+
+- Sign-in through the OIDC flow below, and sign-out.
+- Tenant selection from the operator's grants.
+- Attack Scene lists, filterable by state, with disputed-review badges.
+- Scene detail: state history, analyst review summary, member relationships with their review
+  status, entities, observations, and action history.
+- For `analyst` and `admin` roles, `mark_contained`, `close_scene`, and `request_evidence` actions
+  with a required reason. Each submission sends the CSRF token and a fresh `Idempotency-Key`.
+
+```bash
+make web-install && make web-build   # then `make run` and open http://localhost:8080/app/
+make web-dev                          # Vite dev server on :5173, proxying /api and /auth to :8080
+make web-test                         # typecheck and component tests
+```
+
+Responses under `/app` carry a strict Content-Security-Policy (`default-src 'self'`, no inline
+scripts or styles, `frame-ancestors 'none'`) plus `nosniff`, `no-referrer`, and `DENY` framing
+headers. The bundle renders all API data as text.
 
 ## Browser sign-in (OIDC)
 

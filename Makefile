@@ -15,7 +15,7 @@ CORRELIS_HOST ?= 0.0.0.0
 CORRELIS_PORT ?= 8080
 CORRELIS_BASE_URL ?= http://localhost:$(CORRELIS_PORT)
 
-.PHONY: install local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate worker demo image app-up app-down
+.PHONY: install local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate worker demo image app-up app-down web-install web-test web-build web-dev
 
 install:
 	$(PYTHON) -m venv $(VENV)
@@ -77,6 +77,18 @@ bundle:
 	git bundle create correlis.bundle --all
 
 
+
+web-install:
+	cd web && npm ci --no-audit --no-fund
+
+web-test:
+	cd web && npm run typecheck && npm test
+
+web-build:
+	cd web && npm run build
+
+web-dev:
+	cd web && npm run dev
 
 image:
 	docker build -t correlis:local .
