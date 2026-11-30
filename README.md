@@ -38,8 +38,7 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- Web UI views beyond Attack Scenes (entity and relationship exploration, relationship
-  review, graph and timeline visualizations).
+- Graph and timeline visualizations and live updates in the web app.
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
@@ -184,6 +183,11 @@ includes it. It currently provides:
   status, entities, observations, and action history.
 - For `analyst` and `admin` roles, `mark_contained`, `close_scene`, and `request_evidence` actions
   with a required reason. Each submission sends the CSRF token and a fresh `Idempotency-Key`.
+- A Relationships tab: a list filterable by provenance with review badges, and relationship detail
+  showing observations, evidence, the deterministic derivation with links to its supporting
+  relationships, and the review history. Analysts can confirm, reject, or suppress there.
+- Entity pages with attributes, identity claims, and contributing observations, linked from scenes
+  and relationships.
 
 ```bash
 make web-install && make web-build   # then `make run` and open http://localhost:8080/app/

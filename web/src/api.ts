@@ -97,6 +97,72 @@ export interface RecordedAction {
   replayed: boolean;
 }
 
+export interface Relationship {
+  relationship_id: string;
+  projection_version: string;
+  relationship_type: string;
+  provenance: string;
+  rule_id: string | null;
+  rule_version: string | null;
+  source_entity_id: string;
+  source_entity_type: string;
+  target_entity_id: string;
+  target_entity_type: string;
+  confidence: number;
+  first_seen: string;
+  last_seen: string;
+  review: RelationshipReview;
+}
+
+export interface RelationshipPage {
+  items: Relationship[];
+  page: { has_more: boolean; next_after_relationship_id: string | null };
+}
+
+export interface RelationshipLineage {
+  relationship: Relationship;
+  observations: { observation_id: string; event_time: string; source: string; sensor_id: string }[];
+  evidence: { evidence_id: string; first_seen: string; last_seen: string }[];
+  derivations: {
+    trigger_observation_id: string;
+    rule_id: string;
+    rule_version: string;
+    reason_code: string;
+    confidence: number;
+    support_relationship_ids: string[];
+    evidence: { evidence_id: string; role: string }[];
+  }[];
+  truncated: { observations: boolean; evidence: boolean };
+}
+
+export interface RelationshipActionHistory {
+  review: RelationshipReview;
+  items: {
+    id: string;
+    type: string;
+    occurred_at: string;
+    actor: { operator_id: string | null; display_name: string | null; role: string | null };
+    reason: string | null;
+  }[];
+}
+
+export interface Entity {
+  entity_id: string;
+  entity_type: string;
+  label: string;
+  attributes: Record<string, unknown>;
+  first_seen: string;
+  last_seen: string;
+}
+
+export interface EntityLineage {
+  entity: Entity;
+  observations: { observation_id: string; role: string; event_time: string; source: string; sensor_id: string }[];
+  evidence: { evidence_id: string }[];
+  identity_claims: { identity_key_name: string; value: Record<string, unknown> }[];
+  truncated: { observations: boolean; evidence: boolean; identity_claims: boolean };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -136,6 +202,12 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
 const scenesBase = (tenant: string, version: string) =>
   `/api/v1/tenants/${encodeURIComponent(tenant)}/attack-scene-projections/${encodeURIComponent(version)}/scenes`;
 
+const relationshipsBase = (tenant: string, version: string) =>
+  `/api/v1/tenants/${encodeURIComponent(tenant)}/relationship-projections/${encodeURIComponent(version)}/relationships`;
+
+const entitiesBase = (tenant: string, version: string) =>
+  `/api/v1/tenants/${encodeURIComponent(tenant)}/entity-projections/${encodeURIComponent(version)}/entities`;
+
 export const api = {
   async session(): Promise<SessionInfo> {
     const session = await request<SessionInfo>("/auth/session");
@@ -168,6 +240,30 @@ export const api = {
       headers: { "Idempotency-Key": idempotencyKey },
     });
   },
+  relationships(
+    tenant: string,
+    version: string,
+    options: { after?: string | null; provenance?: string; relationshipType?: string } = {},
+  ) {
+    const query = new URLSearchParams();
+    if (options.after) query.set("after_relationship_id", options.after);
+    if (options.provenance) query.set("provenance", options.provenance);
+    if (options.relationshipType) query.set("relationship_type", options.relationshipType);
+    const suffix = query.size ? `?${query}` : "";
+    return request<RelationshipPage>(`${relationshipsBase(tenant, version)}${suffix}`);
+  },
+  relationshipLineage: (tenant: string, version: string, id: string) =>
+    request<RelationshipLineage>(`${relationshipsBase(tenant, version)}/${encodeURIComponent(id)}/lineage`),
+  relationshipActions: (tenant: string, version: string, id: string) =>
+    request<RelationshipActionHistory>(`${relationshipsBase(tenant, version)}/${encodeURIComponent(id)}/actions?limit=100`),
+  reviewRelationship(tenant: string, version: string, id: string, body: { type: string; reason: string }, idempotencyKey: string) {
+    return request<{ review_status: ReviewStatus; expected_review_status: ReviewStatus }>(
+      `${relationshipsBase(tenant, version)}/${encodeURIComponent(id)}/actions`,
+      { method: "POST", body, headers: { "Idempotency-Key": idempotencyKey } },
+    );
+  },
+  entityLineage: (tenant: string, version: string, id: string) =>
+    request<EntityLineage>(`${entitiesBase(tenant, version)}/${encodeURIComponent(id)}/lineage`),
 };
 
 export const signInUrl = (next = "/app/") => `/auth/login?next=${encodeURIComponent(next)}`;

@@ -4,15 +4,24 @@ import { useEffect, useState } from "react";
 //   #/                           tenant chooser
 //   #/t/<tenant>                 scene list
 //   #/t/<tenant>/s/<scene id>    scene detail
+//   #/t/<tenant>/r               relationship list
+//   #/t/<tenant>/r/<id>          relationship detail
+//   #/t/<tenant>/e/<entity id>   entity detail
 export type Route =
   | { name: "home" }
   | { name: "scenes"; tenant: string }
-  | { name: "scene"; tenant: string; sceneId: string };
+  | { name: "scene"; tenant: string; sceneId: string }
+  | { name: "relationships"; tenant: string }
+  | { name: "relationship"; tenant: string; relationshipId: string }
+  | { name: "entity"; tenant: string; entityId: string };
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "t" && parts[1]) {
     if (parts[2] === "s" && parts[3]) return { name: "scene", tenant: parts[1], sceneId: parts[3] };
+    if (parts[2] === "r" && parts[3]) return { name: "relationship", tenant: parts[1], relationshipId: parts[3] };
+    if (parts[2] === "r") return { name: "relationships", tenant: parts[1] };
+    if (parts[2] === "e" && parts[3]) return { name: "entity", tenant: parts[1], entityId: parts[3] };
     return { name: "scenes", tenant: parts[1] };
   }
   return { name: "home" };
@@ -26,6 +35,12 @@ export function href(route: Route): string {
       return `#/t/${encodeURIComponent(route.tenant)}`;
     case "scene":
       return `#/t/${encodeURIComponent(route.tenant)}/s/${encodeURIComponent(route.sceneId)}`;
+    case "relationships":
+      return `#/t/${encodeURIComponent(route.tenant)}/r`;
+    case "relationship":
+      return `#/t/${encodeURIComponent(route.tenant)}/r/${encodeURIComponent(route.relationshipId)}`;
+    case "entity":
+      return `#/t/${encodeURIComponent(route.tenant)}/e/${encodeURIComponent(route.entityId)}`;
   }
 }
 
