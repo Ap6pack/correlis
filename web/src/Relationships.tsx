@@ -246,7 +246,9 @@ export function RelationshipDetail({
           <ul>
             {lineage.evidence.map((e) => (
               <li key={e.evidence_id}>
-                <code>{e.evidence_id}</code>
+                <a href={href({ name: "evidence", tenant, evidenceId: e.evidence_id })}>
+                  <code>{e.evidence_id}</code>
+                </a>
               </li>
             ))}
           </ul>

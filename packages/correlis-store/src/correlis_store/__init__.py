@@ -124,6 +124,18 @@ from .errors import (
     ObservationSequenceCursorError,
     ObservationSequenceInvariantError,
 )
+from .evidence_content import (
+    EvidenceContent,
+    EvidenceContentError,
+    EvidenceContentRepository,
+    EvidenceContentStore,
+    EvidenceHashMismatch,
+    EvidenceIntegrityError,
+    EvidenceTooLarge,
+    EvidenceWriter,
+    normalize_media_type,
+    normalize_sha256,
+)
 from .hashing import canonical_model_sha256
 from .observation_queries import (
     ObservationPageAnchor,
@@ -369,6 +381,16 @@ __all__ = [
     "InvalidCredentialExpiration",
     "IssuedCollectorCredential",
     "SCENE_ACTION_TYPES",
+    "EvidenceContent",
+    "EvidenceContentError",
+    "EvidenceContentRepository",
+    "EvidenceContentStore",
+    "EvidenceHashMismatch",
+    "EvidenceIntegrityError",
+    "EvidenceTooLarge",
+    "EvidenceWriter",
+    "normalize_media_type",
+    "normalize_sha256",
     "OidcIdentityAlreadyLinked",
     "OidcIdentityNotLinked",
     "OperatorSessionNotFound",

@@ -17,6 +17,7 @@ Steps:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -39,17 +40,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Transport(Protocol):
     def __call__(
-        self, method: str, path: str, *, token: str | None = None, body: Any = None
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str | None = None,
+        body: Any = None,
+        raw: bytes | None = None,
     ) -> tuple[int, Any]: ...
 
 
 def urllib_transport(base_url: str) -> Transport:
-    def send(method, path, *, token=None, body=None):
-        data = None if body is None else json.dumps(body).encode()
+    def send(method, path, *, token=None, body=None, raw=None):
+        data = raw if raw is not None else None if body is None else json.dumps(body).encode()
         request = Request(f"{base_url.rstrip('/')}{path}", data=data, method=method)
         request.add_header("Accept", "application/json")
         if data is not None:
-            request.add_header("Content-Type", "application/json")
+            request.add_header(
+                "Content-Type",
+                "application/octet-stream" if raw is not None else "application/json",
+            )
         if token:
             request.add_header("Authorization", f"Bearer {token}")
         try:
@@ -64,6 +74,7 @@ def urllib_transport(base_url: str) -> Transport:
 @dataclass
 class DemoResult:
     ingested: dict[str, int]
+    evidence: dict[str, int]
     scene: dict[str, Any]
     lineage: dict[str, Any]
     operator_token: str
@@ -202,6 +213,39 @@ def _deterministic(observation):
     )
 
 
+def _upload_evidence(transport, events_file: Path, observations, tokens, log) -> dict[str, int]:
+    """Upload each scenario line as the raw content its evidence reference names.
+
+    The scenario loader addresses evidence by the SHA-256 of the raw JSONL line,
+    so the line bytes are exactly the content to upload.
+    """
+
+    lines = {
+        hashlib.sha256(line).hexdigest(): line for line in events_file.read_bytes().splitlines()
+    }
+    counts = {"created": 0, "existing": 0}
+    log("Uploading raw evidence content for each observation")
+    for observation in observations:
+        for ref in observation.evidence:
+            content = lines.get(ref.sha256.lower())
+            if content is None:
+                continue
+            status, response = transport(
+                "PUT",
+                f"/api/v1/evidence-content/{ref.sha256.lower()}",
+                token=tokens[observation.source],
+                raw=content,
+            )
+            if status == 503:
+                log("  skipped: evidence storage is not configured (set CORRELIS_EVIDENCE_DIR)")
+                return {"created": 0, "existing": 0, "skipped": 1}
+            if status not in (200, 201):
+                raise DemoError(f"uploading evidence for {observation.id} failed: {status}")
+            counts[response["disposition"]] += 1
+    log(f"  created={counts['created']} existing={counts['existing']}")
+    return counts
+
+
 def run_demo(
     transport: Transport,
     session_factory,
@@ -237,6 +281,10 @@ def run_demo(
         ingested[response["disposition"]] += 1
     log(f"  created={ingested['created']} existing={ingested['existing']}")
 
+    evidence = _upload_evidence(
+        transport, scenario_dir / SCENARIO / "events.jsonl", observations, collector_tokens, log
+    )
+
     log("Running the projector worker until projections are current")
     _run_worker(session_factory)
 
@@ -248,7 +296,7 @@ def run_demo(
     status, lineage = transport("GET", f"{base}/{scene['scene_id']}/lineage", token=operator_token)
     if status != 200:
         raise DemoError(f"reading scene lineage failed with {status}: {lineage}")
-    return DemoResult(ingested, scene, lineage, operator_token, operator_expires)
+    return DemoResult(ingested, evidence, scene, lineage, operator_token, operator_expires)
 
 
 def _print_result(result: DemoResult, base_url: str) -> None:
@@ -276,6 +324,7 @@ def _print_result(result: DemoResult, base_url: str) -> None:
         f'  curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" '
         f"{scenes}/{scene['scene_id']}/lineage"
     )
+    print(f"  open {base_url}/app/  (evidence pages link a raw-content download)")
     print(f"  open {base_url}/docs")
 
 

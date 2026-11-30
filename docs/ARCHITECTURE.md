@@ -56,7 +56,10 @@ The target architecture above is the destination, not the current deployment. To
 - **Web app:** an initial React and TypeScript investigation app (`web/`) served at `/app`
   covers sign-in, scene lists and detail with an attack graph and timeline, review
   annotations, scene actions, relationship and entity exploration, and relationship review.
-- **Not yet built:** raw evidence-content storage, server push to the web app (it polls),
+- **Evidence content:** collectors upload raw evidence bytes addressed by SHA-256 into a
+  tenant-partitioned filesystem store; operators download them hash-verified, as attachments,
+  with every access recorded.
+- **Not yet built:** object-storage backends and retention for evidence content, server push to the web app (it polls),
   HTTP APIs for correlation and projector configuration, entity resolution,
   pruning disputed edges from correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
@@ -113,6 +116,13 @@ Raw telemetry is stored separately from graph projections. Evidence records carr
 content hashes so analysts can verify that a projection references the same
 source material originally ingested.
 
+The current store is a filesystem root laid out as
+`<root>/<sha256(tenant)[:32]>/<sha256[:2]>/<sha256>`, so tenant identifiers never become
+path components. Writes stream to a temporary file in the destination directory, are hashed
+and size-bounded, and publish with an atomic rename; existing content is never replaced.
+Reads re-verify the hash. An `evidence_contents` row records size, media type, and uploader
+per tenant and hash; `evidence_content_access_events` records operator downloads.
+
 ### API and stream service
 
 Provides authenticated queries, filtered live updates, replay controls, and
@@ -156,6 +166,10 @@ semantics; it must not be mistaken for the production data plane.
 
 Each boundary requires authentication, authorization, validation, size limits,
 rate limits, and auditability.
+
+Raw evidence content crosses the browser boundary only as a download: it is served as an
+`application/octet-stream` attachment with `nosniff` and a sandboxing CSP, never rendered by
+the web app, and only after its hash is re-verified.
 
 The collector-to-ingest and projection/query-API boundaries apply per-principal token-bucket rate
 limits after authentication (per operator, and per tenant and collector), returning `429` with

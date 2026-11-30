@@ -47,6 +47,9 @@ services:
       CORRELIS_ALEMBIC_CONFIG: /app/alembic.ini
       CORRELIS_HOST: 0.0.0.0
       CORRELIS_PORT: "8080"
+      CORRELIS_EVIDENCE_DIR: /var/lib/correlis/evidence
+    volumes:
+      - correlis-evidence:/var/lib/correlis/evidence
     ports:
       - "${CORRELIS_PORT:-8080}:8080"
     depends_on:
@@ -79,3 +82,4 @@ services:
 
 volumes:
   correlis-postgres-data:
+  correlis-evidence:

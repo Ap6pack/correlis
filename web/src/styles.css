@@ -81,3 +81,4 @@ svg a:hover .edge, svg a:focus .edge { stroke-width: 3; }
 .tick { fill: var(--muted); }
 .tick.transition { fill: var(--confirmed); }
 .live { display: inline-flex; gap: 0.5rem; align-items: center; font-size: 0.9rem; }
+.hash { word-break: break-all; }
