@@ -98,6 +98,43 @@ BUILTIN_ATTACK_SCENE_POLICY = AttackScenePolicyDefinition(
 )
 
 
+REVIEW_PRUNING_ATTACK_SCENE_POLICY_VERSION = "2"
+DEFAULT_ATTACK_SCENE_POLICY_VERSION = REVIEW_PRUNING_ATTACK_SCENE_POLICY_VERSION
+DISPUTED_REVIEW_STATUSES = ("rejected", "suppressed")
+
+
+def _with_review_pruning(manifest: dict[str, object]) -> dict[str, object]:
+    return {
+        **manifest,
+        "analyst_review": {
+            "effect": "prune",
+            "disputed_statuses": list(DISPUTED_REVIEW_STATUSES),
+            "review_order": "latest_by_event_time_then_observation_id",
+            "as_of": "ingest_sequence_boundary",
+            "derivation_with_disputed_relationship_or_support": "excluded",
+            "root_without_undisputed_derivation": "withdraw_scene_keep_last_membership",
+            "membership_shrinks": True,
+            "state": {
+                "lower_automatic_state": {"reason_code": "analyst_review_disputed"},
+                "restore_automatic_state": {"reason_code": "analyst_review_restored"},
+                "analyst_states_preserved": ["contained", "closed"],
+            },
+        },
+    }
+
+
+REVIEW_PRUNING_ATTACK_SCENE_POLICY = AttackScenePolicyDefinition(
+    BUILTIN_ATTACK_SCENE_POLICY_NAME,
+    REVIEW_PRUNING_ATTACK_SCENE_POLICY_VERSION,
+    _with_review_pruning(BUILTIN_ATTACK_SCENE_POLICY.manifest),
+)
+
+
+def policy_prunes_disputed(manifest: dict[str, object]) -> bool:
+    review = manifest.get("analyst_review")
+    return isinstance(review, dict) and review.get("effect") == "prune"
+
+
 class AttackScenePolicyCatalog:
     def __init__(self, policies: tuple[AttackScenePolicyDefinition, ...]) -> None:
         values: dict[tuple[str, str], AttackScenePolicyDefinition] = {}
@@ -130,7 +167,9 @@ class AttackScenePolicyCatalog:
         return self._policies
 
 
-BUILTIN_ATTACK_SCENE_POLICY_CATALOG = AttackScenePolicyCatalog((BUILTIN_ATTACK_SCENE_POLICY,))
+BUILTIN_ATTACK_SCENE_POLICY_CATALOG = AttackScenePolicyCatalog(
+    (BUILTIN_ATTACK_SCENE_POLICY, REVIEW_PRUNING_ATTACK_SCENE_POLICY)
+)
 
 
 def resolve_attack_scene_policy(

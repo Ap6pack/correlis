@@ -72,6 +72,13 @@ class SceneReviewSummaryResponse(BaseModel):
     unreviewed: int
 
 
+class SceneWithdrawalResponse(BaseModel):
+    """Set when an analyst disputed the scene's root or every derivation of it."""
+
+    reason_code: str
+    withdrawn_at: datetime
+
+
 class AttackSceneResponse(BaseModel):
     scene_id: str
     projection_version: str
@@ -86,6 +93,7 @@ class AttackSceneResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     review_summary: SceneReviewSummaryResponse
+    withdrawn: SceneWithdrawalResponse | None = None
 
 
 class AttackScenePageMetadata(BaseModel):
@@ -184,6 +192,13 @@ def _scene(scene: ProjectedAttackScene, summary: SceneReviewSummary) -> AttackSc
         created_at=scene.created_at,
         updated_at=scene.updated_at,
         review_summary=_summary(summary),
+        withdrawn=(
+            SceneWithdrawalResponse(
+                reason_code=scene.withdrawn_reason, withdrawn_at=scene.withdrawn_at
+            )
+            if scene.withdrawn_reason is not None and scene.withdrawn_at is not None
+            else None
+        ),
     )
 
 
@@ -263,6 +278,7 @@ def list_attack_scenes(
     state: Annotated[IncidentState | None, Query()] = None,
     after_scene_id: Annotated[str | None, Query(pattern=SCENE_ID_PATTERN)] = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
+    include_withdrawn: Annotated[bool, Query()] = False,
 ) -> AttackSceneListResponse:
     settings = request.app.state.settings
     effective_limit = min(limit or settings.query_default_page_size, settings.query_max_page_size)
@@ -272,6 +288,7 @@ def list_attack_scenes(
         state=state,
         after_scene_id=after_scene_id,
         limit=effective_limit,
+        include_withdrawn=include_withdrawn,
     )
     summaries = get_scene_review_summaries(
         session,

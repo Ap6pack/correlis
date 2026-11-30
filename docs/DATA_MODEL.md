@@ -332,6 +332,10 @@ entity, relationship, and correlation projection versions and the stored manifes
 SHA-256 of `correlis-root-chain/1`. Its checkpoint and configuration are registered
 atomically. Multiple scene versions may read the same source graph.
 
+Migration `0015_attack_scene_withdrawal` adds nullable `withdrawn_at` and `withdrawn_reason`
+to `attack_scenes` (set together or not at all). Policy v2 projections set them when analysts
+dispute a scene's root or every derivation of it, and clear them when the dispute is lifted.
+
 Policy v1 roots IDs in deterministic `COR-SEQ-001` `exploited` relationships;
 `COR-SEQ-002` and `COR-SEQ-003` join through derivation lineage, including legitimate
 membership in multiple unmerged roots. Exploit means `observed`, compromise means

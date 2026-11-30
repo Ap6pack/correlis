@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .attack_scene_policy import (
     BUILTIN_ATTACK_SCENE_POLICY_NAME,
-    BUILTIN_ATTACK_SCENE_POLICY_VERSION,
+    DEFAULT_ATTACK_SCENE_POLICY_VERSION,
     resolve_attack_scene_policy,
 )
 from .attack_scene_projection import AttackSceneProjectionConfig, attack_scene_projector_identity
@@ -73,7 +73,7 @@ class AttackSceneProjectionRepository:
         relationship_projection_version: str,
         correlation_projection_version: str,
         policy_name: str = BUILTIN_ATTACK_SCENE_POLICY_NAME,
-        policy_version: str = BUILTIN_ATTACK_SCENE_POLICY_VERSION,
+        policy_version: str = DEFAULT_ATTACK_SCENE_POLICY_VERSION,
     ) -> AttackSceneProjectionConfig:
         identity = attack_scene_projector_identity(projection_version)
         policy = resolve_attack_scene_policy(policy_name, policy_version)

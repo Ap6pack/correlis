@@ -90,6 +90,8 @@ def pipeline(tmp_path, monkeypatch, capsys):
         "1",
         "--correlation-projection-version",
         "1",
+        "--policy-version",
+        "1",
     )
     _run_all()
     capsys.readouterr()

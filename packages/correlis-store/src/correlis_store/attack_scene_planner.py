@@ -8,7 +8,11 @@ from correlis_schema import IncidentState
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .attack_scene_policy import AttackScenePolicyNotFound, resolve_attack_scene_policy
+from .attack_scene_policy import (
+    AttackScenePolicyNotFound,
+    policy_prunes_disputed,
+    resolve_attack_scene_policy,
+)
 from .attack_scene_projection import (
     ATTACK_SCENE_PROJECTOR_NAME,
     AttackSceneProjectionConfig,
@@ -24,6 +28,7 @@ from .models import (
     RelationshipRecord,
 )
 from .projections import ProjectionInvariantError
+from .relationship_actions import RelationshipReviewStatus, disputed_relationships_as_of
 from .relationship_projection import CORRELATION_PROJECTOR_NAME, RELATIONSHIP_PROJECTOR_NAME
 
 
@@ -90,6 +95,17 @@ class AttackScenePlan:
     state_transitions: tuple[PlannedAttackSceneStateTransition, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class AttackSceneWithdrawal:
+    """The scene's root no longer stands: it, or every derivation of it, is disputed."""
+
+    projection_version: str
+    tenant_id: str
+    scene_id: str
+    root_relationship_id: str
+    reason_code: str
+
+
 class AttackSceneMembershipPlanner:
     """Reconstruct attack-scene membership solely from bounded durable lineage."""
 
@@ -103,6 +119,20 @@ class AttackSceneMembershipPlanner:
         self._session = session
         self._config = config
         self._validate_config()
+        self.prunes_disputed = policy_prunes_disputed(config.policy_manifest)
+        self._disputed_cache: dict[tuple[str, int], dict[str, RelationshipReviewStatus]] = {}
+
+    def disputed(self, tenant_id: str, through_ingest_sequence: int):
+        """Disputed relationships as of the boundary; empty unless the policy prunes."""
+
+        if not self.prunes_disputed:
+            return {}
+        key = (tenant_id, through_ingest_sequence)
+        if key not in self._disputed_cache:
+            self._disputed_cache[key] = disputed_relationships_as_of(
+                self._session, tenant_id=tenant_id, through_ingest_sequence=through_ingest_sequence
+            )
+        return self._disputed_cache[key]
 
     def _validate_config(self) -> None:
         if self._config.identity.name != ATTACK_SCENE_PROJECTOR_NAME:
@@ -226,6 +256,20 @@ class AttackSceneMembershipPlanner:
         root_relationship_id: str,
         through_ingest_sequence: int,
     ) -> AttackScenePlan | None:
+        outcome = self.plan_scene_outcome(
+            tenant_id=tenant_id,
+            root_relationship_id=root_relationship_id,
+            through_ingest_sequence=through_ingest_sequence,
+        )
+        return outcome if isinstance(outcome, AttackScenePlan) else None
+
+    def plan_scene_outcome(
+        self,
+        *,
+        tenant_id: str,
+        root_relationship_id: str,
+        through_ingest_sequence: int,
+    ) -> AttackScenePlan | AttackSceneWithdrawal | None:
         self._require_dependencies(through_ingest_sequence)
         relationship = self._relationship(tenant_id, root_relationship_id)
         if relationship is None or not self._matches(relationship, self._ROOT):
@@ -235,10 +279,31 @@ class AttackSceneMembershipPlanner:
         )
         if not root_derivations:
             return None
+        disputed = self.disputed(tenant_id, through_ingest_sequence)
+
+        def withdrawal(reason_code: str) -> AttackSceneWithdrawal:
+            return AttackSceneWithdrawal(
+                self._config.identity.version,
+                tenant_id,
+                attack_scene_id(root_relationship_id),
+                root_relationship_id,
+                reason_code,
+            )
+
         members = {root_relationship_id}
+        standing_roots: list[RelationshipDerivationRecord] = []
         for derivation in root_derivations:
             self._validate_trigger_lineage(tenant_id, derivation)
-            members.update(self._validated_supports(tenant_id, derivation))
+            supports = self._validated_supports(tenant_id, derivation)
+            if supports & disputed.keys():
+                continue
+            standing_roots.append(derivation)
+            members.update(supports)
+        if root_relationship_id in disputed:
+            return withdrawal(f"root_relationship_{disputed[root_relationship_id].value}")
+        if not standing_roots:
+            return withdrawal("root_support_disputed")
+        root_derivations = standing_roots
 
         qualifying_derivations: list[RelationshipDerivationRecord] = []
         queue = deque([root_relationship_id])
@@ -257,7 +322,9 @@ class AttackSceneMembershipPlanner:
                         "derivation rule identity contradicts its relationship"
                     )
                 self._validate_trigger_lineage(tenant_id, derivation)
-                self._validated_supports(tenant_id, derivation)
+                supports = self._validated_supports(tenant_id, derivation)
+                if derived.relationship_id in disputed or supports & disputed.keys():
+                    continue
                 qualifying_derivations.append(derivation)
                 members.add(derived.relationship_id)
                 if derived.relationship_id not in traversed:

@@ -1138,7 +1138,14 @@ class AttackSceneRecord(Base):
     uncertainty_json: Mapped[list[str]] = mapped_column(json_type, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    withdrawn_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     __table_args__ = (
+        CheckConstraint(
+            "(withdrawn_at IS NULL AND withdrawn_reason IS NULL) "
+            "OR (withdrawn_at IS NOT NULL AND length(trim(withdrawn_reason)) > 0)",
+            name="ck_attack_scenes_withdrawal",
+        ),
         *(
             CheckConstraint(f"length(trim({c})) > 0", name=f"ck_attack_scenes_{c}_nonblank")
             for c in (

@@ -42,6 +42,8 @@ export interface Scene {
   uncertainty: string[];
   updated_at: string;
   review_summary: ReviewSummary;
+  /** Set when analysts disputed the scene's root or every derivation of it. */
+  withdrawn?: { reason_code: string; withdrawn_at: string } | null;
 }
 
 export interface ScenePage {
@@ -243,10 +245,15 @@ export const api = {
   },
   me: () => request<Me>("/api/v1/operators/me"),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
-  scenes(tenant: string, version: string, options: { after?: string | null; state?: string } = {}) {
+  scenes(
+    tenant: string,
+    version: string,
+    options: { after?: string | null; state?: string; includeWithdrawn?: boolean } = {},
+  ) {
     const query = new URLSearchParams();
     if (options.after) query.set("after_scene_id", options.after);
     if (options.state) query.set("state", options.state);
+    if (options.includeWithdrawn) query.set("include_withdrawn", "true");
     const suffix = query.size ? `?${query}` : "";
     return request<ScenePage>(`${scenesBase(tenant, version)}${suffix}`);
   },
