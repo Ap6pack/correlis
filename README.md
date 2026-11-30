@@ -182,10 +182,15 @@ includes it. It currently provides:
 - Attack Scene lists, filterable by state, with disputed-review badges.
 - Scene detail: an attack graph (entities as nodes laid out along the attack chain; observed,
   deterministic, and analyst-disputed edges styled distinctly; every node and edge links to its
-  detail page), a timeline of contributing observations marking the ones that changed scene state,
-  the state history, the analyst review summary, member relationships with their review status,
-  entities, observations, and action history. Scene lineage responses include each member edge's
-  endpoints, type, provenance, and rule, and each member entity's type and label.
+  detail page), a timeline of contributing observations marking the ones that changed scene state
+  and showing analyst decisions (contained, closed, and review-driven changes) as diamonds, with
+  decisions made after the attack window placed in order on a segment after an axis break, the
+  state history with who changed the state and when, the analyst review summary, member
+  relationships by type and endpoints with their review status, entities by label, observations,
+  and action history. Scene lineage responses include each member edge's endpoints, type,
+  provenance, and rule, each member entity's type and label, and for each state transition a
+  `trigger`: `kind` (`observation` or `analyst_action`), `occurred_at`, and for analyst actions the
+  `action_type`, `actor_display_name`, and target (`attack_scene` or `relationship` and its ID).
 - For `analyst` and `admin` roles, `mark_contained`, `close_scene`, and `request_evidence` actions
   with a required reason. Each submission sends the CSRF token and a fresh `Idempotency-Key`.
 - A Relationships tab: a list filterable by provenance with review badges, and relationship detail

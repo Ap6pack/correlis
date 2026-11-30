@@ -287,3 +287,81 @@ def test_scene_api_hides_withdrawn_scenes_unless_asked(env):
         assert detail["scene"]["withdrawn"]["reason_code"] == "root_relationship_rejected"
         assert detail["scene"]["review_summary"]["root_review_status"] == "rejected"
     capsys.readouterr()
+
+
+def test_lineage_describes_what_triggered_each_transition(env):
+    from correlis_api.app import create_app
+    from correlis_api.settings import Settings
+    from correlis_store import OperatorRepository
+    from fastapi.testclient import TestClient
+
+    sf, rel, capsys = env
+    scene_id = _lineage(sf).scene.scene_id
+    _review(sf, rel["compromised"], REJECT, reason="not a real shell")
+    AttackSceneActionRecorder(sf).record(
+        CTX,
+        operator_display_name="Ada",
+        projection_version="1",
+        scene_id=scene_id,
+        action_type=OperationalActionType.MARK_CONTAINED,
+        reason="host isolated",
+    )
+    _run()
+    pepper = "non-production-test-pepper-value-32-bytes"
+    operators = OperatorRepository(sf)
+    operators.create_operator(operator_id="vic", display_name="Vic")
+    operators.grant_tenant_role("vic", "demo", OperatorRole.VIEWER, granted_by="t")
+    token = operators.issue_credential("vic", name="t", pepper=pepper).token
+    settings = Settings(
+        scenario_dir=SCENARIOS,
+        alembic_config_path=SCENARIOS.parent / "alembic.ini",
+        credential_pepper=pepper,
+    )
+    url = f"/api/v1/tenants/demo/attack-scene-projections/1/scenes/{scene_id}/lineage"
+    with TestClient(create_app(settings, engine=sf.kw["bind"])) as client:
+        body = client.get(url, headers={"Authorization": f"Bearer {token}"}).json()
+    members = {o["observation_id"]: o["event_time"] for o in body["observations"]}
+    summary = [
+        (
+            t["to_state"],
+            t["reason_code"],
+            t["trigger"]["kind"],
+            t["trigger"]["action_type"],
+            t["trigger"]["target_type"],
+            t["trigger"]["actor_display_name"],
+        )
+        for t in body["state_transitions"]
+    ]
+    assert summary == [
+        ("observed", "deterministic_exploit_observed", "observation", None, None, None),
+        ("confirmed", "deterministic_compromise_confirmed", "observation", None, None, None),
+        (
+            "observed",
+            "analyst_review_disputed",
+            "analyst_action",
+            "reject_relationship",
+            "relationship",
+            "Ada",
+        ),
+        (
+            "contained",
+            "analyst_marked_contained",
+            "analyst_action",
+            "mark_contained",
+            "attack_scene",
+            "Ada",
+        ),
+    ]
+    automatic = body["state_transitions"][0]
+    from datetime import datetime as _dt
+
+    def _naive(value):
+        return _dt.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
+
+    assert _naive(automatic["trigger"]["occurred_at"]) == _naive(
+        members[automatic["trigger_observation_id"]]
+    )
+    review = body["state_transitions"][2]
+    assert review["trigger"]["target_id"] == rel["compromised"]
+    assert review["trigger_observation_id"] not in members, "analyst actions are not scene members"
+    capsys.readouterr()

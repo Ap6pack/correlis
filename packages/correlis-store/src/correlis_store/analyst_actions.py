@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -390,3 +390,59 @@ def list_target_actions(
         items=tuple(action for _, action in page),
         next_anchor=page[-1][0] if has_more else None,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerDescription:
+    """What caused a recorded state change: an ordinary observation or an analyst action."""
+
+    observation_id: str
+    occurred_at: datetime
+    kind: str
+    action_type: str | None = None
+    actor_display_name: str | None = None
+    target_type: str | None = None
+    target_id: str | None = None
+
+
+def describe_triggers(
+    session: Session, *, tenant_id: str, observation_ids: Iterable[str]
+) -> dict[str, TriggerDescription]:
+    """Describe trigger observations in one query; unknown IDs are omitted."""
+
+    wanted = sorted(set(observation_ids))
+    if not wanted:
+        return {}
+    rows = session.execute(
+        select(ObservationRecord.observation_id, ObservationRecord.payload_json).where(
+            ObservationRecord.tenant_id == tenant_id,
+            ObservationRecord.observation_id.in_(wanted),
+        )
+    ).all()
+    result: dict[str, TriggerDescription] = {}
+    for observation_id, payload in rows:
+        observation = Observation.model_validate(payload)
+        parsed = next(
+            (
+                (target_type, found)
+                for target_type in ActionTargetType
+                if (found := target_action_from_observation(observation, target_type)) is not None
+            ),
+            None,
+        )
+        if parsed is None:
+            result[observation_id] = TriggerDescription(
+                observation_id, _aware(observation.event_time), "observation"
+            )
+            continue
+        target_type, (action_type, target_id) = parsed
+        result[observation_id] = TriggerDescription(
+            observation_id,
+            _aware(observation.event_time),
+            "analyst_action",
+            action_type.value,
+            (observation.attributes or {}).get("actor_display_name"),
+            target_type.value,
+            target_id,
+        )
+    return result

@@ -65,7 +65,8 @@ dl div { display: flex; gap: 0.5rem; }
 dt { color: var(--muted); min-width: 6rem; }
 dd { margin: 0; }
 .graph, .timeline { margin: 0; overflow-x: auto; }
-.graph svg { min-width: 32rem; }
+.graph svg, .timeline svg { min-width: 32rem; }
+h1, h2, h3 { overflow-wrap: anywhere; }
 .node { fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }
 .node-asset { stroke: var(--contained); }
 .node-vulnerability { stroke: var(--observed); }
@@ -88,3 +89,10 @@ svg a:hover .edge, svg a:focus .edge { stroke-width: 3; }
 .withdrawn-note { border-left: 3px solid var(--danger); padding-left: 0.6rem; }
 .projector-failed { color: var(--danger); }
 .projector-paused { color: var(--muted); }
+.axis.later { stroke-dasharray: 4 4; }
+.decision { stroke: var(--bg); stroke-width: 1.5; fill: var(--accent); }
+.decision-observed { fill: var(--observed); }
+.decision-confirmed { fill: var(--confirmed); }
+.decision-contained { fill: var(--contained); }
+.decision-closed { fill: var(--closed); }
+.decision-label { fill: var(--fg); }

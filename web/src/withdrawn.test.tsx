@@ -38,7 +38,23 @@ beforeEach(() => {
       if (url === `${BASE}?include_withdrawn=true`)
         return json({ items: [scene("live", false), scene("gone", true)], page: { has_more: false, next_after_scene_id: null } });
       if (url === `${BASE}/gone/lineage`)
-        return json({ scene: scene("gone", true), entities: [], relationships: [], observations: [], state_transitions: [] });
+        return json({
+          scene: scene("gone", true),
+          entities: [
+            { entity_id: "ip:203.0.113.44", first_seen: "", last_seen: "", entity_type: "ip_address", label: "Attacker" },
+            { entity_id: "asset:web-01", first_seen: "", last_seen: "", entity_type: "asset", label: "" },
+          ],
+          relationships: [
+            {
+              relationship_id: "a".repeat(32), relationship_projection_version: "1", first_seen: "", last_seen: "",
+              review: { status: "rejected", action_id: null, reviewed_at: null, operator_id: null },
+              relationship_type: "exploited", provenance: "deterministic", rule_id: "COR-SEQ-001",
+              source_entity_id: "ip:203.0.113.44", target_entity_id: "asset:web-01",
+            },
+          ],
+          observations: [],
+          state_transitions: [],
+        });
       if (url === `${BASE}/gone/actions?limit=100`) return json({ items: [], page: { has_more: false, next_cursor: null } });
       return new Response(JSON.stringify({ detail: { code: "not_found", message: "x" } }), { status: 404 });
     }),
@@ -66,5 +82,8 @@ describe("withdrawn scenes", () => {
     const note = await screen.findByRole("note");
     expect(note.textContent).toContain("root relationship rejected");
     expect(note.textContent).toContain("2026-07-18 15:00:00Z");
+    const edge = screen.getByRole("link", { name: "exploited" });
+    expect(edge.getAttribute("title")).toBe("a".repeat(32));
+    expect(edge.parentElement?.textContent).toContain("Attacker → asset:web-01");
   });
 });

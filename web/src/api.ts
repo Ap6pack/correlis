@@ -89,6 +89,15 @@ export interface SceneLineage {
     to_state: SceneState;
     reason_code: string;
     created_at: string;
+    /** What caused the change; an analyst_action trigger is not a scene observation. */
+    trigger?: {
+      kind: "observation" | "analyst_action";
+      occurred_at: string;
+      action_type: string | null;
+      actor_display_name: string | null;
+      target_type: string | null;
+      target_id: string | null;
+    } | null;
   }[];
 }
 
