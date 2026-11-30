@@ -38,7 +38,7 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- Graph and timeline visualizations and live updates in the web app.
+- Live updates in the web app (views refresh on load and after actions).
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
@@ -179,8 +179,12 @@ includes it. It currently provides:
 - Sign-in through the OIDC flow below, and sign-out.
 - Tenant selection from the operator's grants.
 - Attack Scene lists, filterable by state, with disputed-review badges.
-- Scene detail: state history, analyst review summary, member relationships with their review
-  status, entities, observations, and action history.
+- Scene detail: an attack graph (entities as nodes laid out along the attack chain; observed,
+  deterministic, and analyst-disputed edges styled distinctly; every node and edge links to its
+  detail page), a timeline of contributing observations marking the ones that changed scene state,
+  the state history, the analyst review summary, member relationships with their review status,
+  entities, observations, and action history. Scene lineage responses include each member edge's
+  endpoints, type, provenance, and rule, and each member entity's type and label.
 - For `analyst` and `admin` roles, `mark_contained`, `close_scene`, and `request_evidence` actions
   with a required reason. Each submission sends the CSRF token and a fresh `Idempotency-Key`.
 - A Relationships tab: a list filterable by provenance with review badges, and relationship detail

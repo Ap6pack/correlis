@@ -148,7 +148,8 @@ describe("Correlis web app", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Attack Scene abc" })).toBeTruthy();
     expect(screen.getByText("deterministic compromise confirmed", { exact: false })).toBeTruthy();
-    expect(screen.getByText("asset:web-01")).toBeTruthy();
+    const entitiesPanel = screen.getByRole("heading", { name: "Entities" }).parentElement as HTMLElement;
+    expect(within(entitiesPanel).getByText("asset:web-01")).toBeTruthy();
     expect(screen.getByText("<b>need EDR</b>")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Mark contained" })).toBeNull();
   });

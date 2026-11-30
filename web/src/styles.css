@@ -10,6 +10,7 @@
   --confirmed: #b42318;
   --contained: #2557d6;
   --closed: #5b6470;
+  --derived: #6f42c1;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -26,6 +27,7 @@
     --confirmed: #ff7b72;
     --contained: #7aa2ff;
     --closed: #9aa4b1;
+    --derived: #c297ff;
   }
 }
 body { margin: 0; background: var(--bg); color: var(--fg); }
@@ -62,3 +64,19 @@ code { font-size: 0.85em; overflow-wrap: anywhere; }
 dl div { display: flex; gap: 0.5rem; }
 dt { color: var(--muted); min-width: 6rem; }
 dd { margin: 0; }
+.graph, .timeline { margin: 0; overflow-x: auto; }
+.graph svg { min-width: 32rem; }
+.node { fill: var(--bg); stroke: var(--border); stroke-width: 1.5; }
+.node-asset { stroke: var(--contained); }
+.node-vulnerability { stroke: var(--observed); }
+.node-label { fill: var(--fg); font-size: 13px; font-weight: 600; }
+.node-type, .edge-label, .tick-label { fill: var(--muted); font-size: 11px; }
+.edge { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+.edge.derived { stroke: var(--derived); stroke-dasharray: 6 4; }
+.edge.disputed-edge { stroke: var(--danger); stroke-width: 3; }
+.arrowhead { fill: var(--muted); }
+svg a:hover .node, svg a:focus .node { stroke-width: 3; }
+svg a:hover .edge, svg a:focus .edge { stroke-width: 3; }
+.axis { stroke: var(--border); stroke-width: 2; }
+.tick { fill: var(--muted); }
+.tick.transition { fill: var(--confirmed); }

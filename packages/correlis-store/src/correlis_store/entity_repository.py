@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 from correlis_schema import EntityType
@@ -80,6 +80,24 @@ class EntityRepository:
                 },
             )
             return _entity(r) if r is not None else None
+
+    def get_entities(
+        self, projection_version: str, tenant_id: str, entity_ids: Iterable[str]
+    ) -> dict[str, ProjectedEntity]:
+        """Fetch several entities in one query; missing IDs are omitted."""
+
+        wanted = list(dict.fromkeys(entity_ids))
+        if not wanted:
+            return {}
+        with self._session_scope() as session:
+            rows = session.scalars(
+                select(EntityRecord).where(
+                    EntityRecord.projection_version == projection_version,
+                    EntityRecord.tenant_id == tenant_id,
+                    EntityRecord.entity_id.in_(wanted),
+                )
+            )
+            return {r.entity_id: _entity(r) for r in rows}
 
     def list_entities(
         self,

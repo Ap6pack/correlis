@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 from correlis_schema import EntityType, ProvenanceClass, RelationshipType
@@ -89,6 +89,24 @@ class RelationshipRepository:
                 },
             )
             return _rel(r) if r is not None else None
+
+    def get_relationships(
+        self, projection_version: str, tenant_id: str, relationship_ids: Iterable[str]
+    ) -> dict[str, ProjectedRelationship]:
+        """Fetch several relationships in one query; missing IDs are omitted."""
+
+        wanted = list(dict.fromkeys(relationship_ids))
+        if not wanted:
+            return {}
+        with self._session_scope() as session:
+            rows = session.scalars(
+                select(RelationshipRecord).where(
+                    RelationshipRecord.projection_version == projection_version,
+                    RelationshipRecord.tenant_id == tenant_id,
+                    RelationshipRecord.relationship_id.in_(wanted),
+                )
+            )
+            return {r.relationship_id: _rel(r) for r in rows}
 
     def list_relationships(
         self,
