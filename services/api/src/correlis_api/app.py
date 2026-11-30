@@ -32,6 +32,8 @@ from sqlalchemy.engine import Engine
 
 from . import __version__
 from .attack_scenes import router as attack_scenes_router
+from .auth_routes import install_oidc
+from .auth_routes import router as auth_router
 from .body_limits import IngestionBodyLimitMiddleware
 from .collector_auth import get_authenticated_collector
 from .dependencies import get_ontology_registry, get_scenario_repository
@@ -130,6 +132,7 @@ def create_app(
             max_connections_per_collector=resolved_settings.stream_max_connections_per_collector,
         )
         install_rate_limiters(application.state, resolved_settings)
+        install_oidc(application.state, resolved_settings)
 
         if injected_engine is not None:
             application.state.database_engine = injected_engine
@@ -174,6 +177,7 @@ def create_app(
         max_connections_per_collector=resolved_settings.stream_max_connections_per_collector,
     )
     install_rate_limiters(api.state, resolved_settings)
+    install_oidc(api.state, resolved_settings)
     api.add_middleware(
         IngestionBodyLimitMiddleware, max_body_bytes=resolved_settings.ingest_max_body_bytes
     )
@@ -256,6 +260,7 @@ def create_app(
     api.include_router(attack_scenes_router)
     api.include_router(relationships_router)
     api.include_router(entities_router)
+    api.include_router(auth_router)
 
     @api.get("/health", response_model=LiveHealthResponse)
     async def health() -> LiveHealthResponse:

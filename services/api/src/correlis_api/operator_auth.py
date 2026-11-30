@@ -18,6 +18,7 @@ from correlis_store import (
     OperatorRole,
     OperatorTenantContext,
 )
+from correlis_store.credential_security import verify_session_csrf_token
 from fastapi import Depends, HTTPException, Path, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -25,6 +26,7 @@ from sqlalchemy.orm import Session
 from .dependencies import get_database_session
 from .rate_limit import enforce
 from .request_context import get_request_id
+from .session_cookies import CSRF_HEADER, SAFE_METHODS, session_cookie_name
 
 bearer = HTTPBearer(auto_error=False)
 TENANT_GUARD_ATTRIBUTE = "__correlis_tenant_guard__"
@@ -43,6 +45,10 @@ NOT_CONFIGURED = {
     "message": "Operator authentication is not configured.",
 }
 NOT_FOUND = {"code": "not_found", "message": "The requested resource was not found."}
+CSRF_INVALID = {
+    "code": "csrf_token_invalid",
+    "message": "Cookie-authenticated changes require a valid X-CSRF-Token header.",
+}
 
 
 def _bearer_error(detail: dict[str, str]) -> HTTPException:
@@ -64,17 +70,34 @@ def get_authenticated_operator(
     token = (
         credentials.credentials if credentials and credentials.scheme.lower() == "bearer" else None
     )
-    decision = _authenticator(request, session).authenticate(
-        token,
-        request_id=get_request_id(request),
-        request_method=request.method,
-        request_path=request.url.path,
-    )
+    settings = request.app.state.settings
+    cookie = request.cookies.get(session_cookie_name(settings))
+    authenticator = _authenticator(request, session)
+    audit = {
+        "request_id": get_request_id(request),
+        "request_method": request.method,
+        "request_path": request.url.path,
+    }
+    if token is None and cookie:
+        # Browser session: ambient credentials, so unsafe methods need the CSRF token.
+        decision = authenticator.authenticate_session(cookie, **audit)
+        method = "session"
+    else:
+        decision = authenticator.authenticate(token, **audit)
+        method = "bearer"
     if decision.authenticated and decision.principal is not None:
+        csrf_required = method == "session" and request.method not in SAFE_METHODS
+        if csrf_required and not verify_session_csrf_token(
+            pepper=settings.credential_pepper,
+            session_id=decision.principal.credential_id,
+            presented=request.headers.get(CSRF_HEADER),
+        ):
+            raise HTTPException(status_code=403, detail=CSRF_INVALID)
         enforce(
             getattr(request.app.state, "operator_rate_limiter", None),
             ("operator", decision.principal.operator_id),
         )
+        request.state.operator_auth_method = method
         return decision.principal
     if decision.reason_code == OperatorAuthReasonCode.CREDENTIALS_MISSING:
         raise _bearer_error(REQUIRED)

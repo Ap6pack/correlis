@@ -38,7 +38,7 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- Browser sign-in (OIDC sessions) for operators; operators currently use bearer tokens.
+- A web user interface; operators sign in from a browser (OIDC) but use the HTTP API.
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
@@ -169,6 +169,52 @@ The API exposes three health-check endpoints:
 - `GET /health/ready` reports whether the API is ready for database-backed operational endpoints by checking that PostgreSQL is configured, reachable, and at the expected Alembic migration head.
 
 Readiness checks never create tables or run migrations. Operators must run `make migrate` as a separate deployment step before expecting readiness to pass. Scenario endpoints remain usable as reference functionality, but later operational endpoints will require readiness.
+
+## Browser sign-in (OIDC)
+
+Operators can sign in from a browser through any standards OpenID Connect provider. Correlis
+uses the authorization-code flow with PKCE (S256), `state`, and `nonce`, and validates the ID
+token's asymmetric signature (from the provider's JWKS), exact issuer, client audience (and `azp`
+when several audiences are present), expiry, and nonce. Configure:
+
+| Setting | Notes |
+|---|---|
+| `CORRELIS_OIDC_ISSUER` | Must use https (http only for loopback hosts); must equal the discovery `issuer`. |
+| `CORRELIS_OIDC_CLIENT_ID` / `CORRELIS_OIDC_CLIENT_SECRET` | The secret is optional; with it, the token request uses HTTP Basic client authentication. |
+| `CORRELIS_OIDC_REDIRECT_URI` | Register `https://<host>/auth/callback` with the provider. |
+| `CORRELIS_OIDC_SCOPES` | Default `openid`. |
+| `CORRELIS_SESSION_LIFETIME_MINUTES` | Default 720 (12 hours), at most 30 days. |
+| `CORRELIS_SESSION_COOKIE_SECURE` | Default `true`; set `false` only for local http development. |
+
+Identities are never provisioned automatically. An administrator links an issuer and subject to
+an existing operator, and grants stay explicit:
+
+```bash
+correlis-admin operators link-oidc --operator-id ada --issuer https://idp.example.com --subject 00u1abcd
+correlis-admin operators unlink-oidc --issuer https://idp.example.com --subject 00u1abcd
+correlis-admin operator-sessions list --operator-id ada
+correlis-admin operator-sessions revoke --session-id <session-id>
+correlis-admin operator-sessions revoke-all --operator-id ada
+```
+
+The flow:
+
+1. `GET /auth/login?next=/path` redirects to the provider. The pending `state`, `nonce`, and PKCE
+   verifier travel in an encrypted, HttpOnly cookie scoped to `/auth` that expires after ten
+   minutes. `next` accepts only same-origin paths.
+2. `GET /auth/callback` validates the response and ID token. It refuses unknown identities
+   (`403 oidc_identity_not_linked`) and disabled operators. On success it sets an HttpOnly
+   session cookie and a readable CSRF cookie (`__Host-` prefixed when secure, `SameSite=Lax`),
+   then redirects to `next`.
+3. Every operator route accepts the session cookie or a bearer token, and a bearer token wins
+   when both are present. Cookie-authenticated `POST` and other unsafe requests must send the
+   CSRF token in `X-CSRF-Token`; it is in the CSRF cookie and in `GET /auth/session`.
+4. `POST /auth/logout` (with the CSRF header) revokes the session.
+
+Sessions are stored server-side as HMAC digests, like API tokens, and always expire. Disabling an
+operator ends its sessions immediately. Unlinking an identity revokes the sessions created through
+it. Logins, refusals, and session authentication are recorded in `operator-auth-events`, never
+with tokens or ID-token claims.
 
 ## Rate limiting
 

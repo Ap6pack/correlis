@@ -52,6 +52,15 @@ class OperatorAuthReasonCode(StrEnum):
     TENANT_AUTHORIZED = "tenant_authorized"
     TENANT_GRANT_MISSING = "tenant_grant_missing"
     TENANT_ROLE_INSUFFICIENT = "tenant_role_insufficient"
+    SESSION_AUTHENTICATED = "session_authenticated"
+    SESSION_MALFORMED = "session_malformed"
+    SESSION_NOT_FOUND = "session_not_found"
+    SESSION_SECRET_MISMATCH = "session_secret_mismatch"
+    SESSION_REVOKED = "session_revoked"
+    SESSION_EXPIRED = "session_expired"
+    OIDC_LOGIN_SUCCEEDED = "oidc_login_succeeded"
+    OIDC_IDENTITY_NOT_LINKED = "oidc_identity_not_linked"
+    OIDC_LOGIN_FAILED = "oidc_login_failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,3 +147,35 @@ class OperatorAuthEvent:
     request_id: str | None
     request_method: str
     request_path: str
+
+
+DEFAULT_OPERATOR_SESSION_LIFETIME = timedelta(hours=12)
+MAX_OPERATOR_SESSION_LIFETIME = timedelta(days=30)
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorOidcIdentity:
+    issuer: str
+    subject: str
+    operator_id: str
+    linked_by: str
+    linked_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorSession:
+    session_id: str
+    operator_id: str
+    oidc_issuer: str | None
+    oidc_subject: str | None
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    last_seen_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedOperatorSession:
+    session: OperatorSession
+    token: str = field(repr=False)
+    csrf_token: str = field(repr=False)

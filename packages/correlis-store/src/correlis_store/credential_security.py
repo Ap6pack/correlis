@@ -119,3 +119,51 @@ def verify_operator_credential_digest(
         pepper=pepper, credential_id=credential_id, secret=secret, token_version=token_version
     )
     return hmac.compare_digest(actual, expected_digest)
+
+
+SESSION_TOKEN_PREFIX = "correlis_sess_v1"
+SESSION_DOMAIN = b"correlis-operator-session-v1"
+CSRF_DOMAIN = b"correlis-operator-csrf-v1"
+
+
+def generate_session_token() -> tuple[str, str, str]:
+    session_id = str(uuid.uuid4())
+    secret = secrets.token_urlsafe(SECRET_RANDOM_BYTES)
+    return session_id, secret, f"{SESSION_TOKEN_PREFIX}.{session_id}.{secret}"
+
+
+def parse_session_token(token: str) -> ParsedCollectorToken:
+    return _parse_token(token, SESSION_TOKEN_PREFIX, "session")
+
+
+def session_digest(
+    *, pepper: str, session_id: str, secret: str, token_version: str = TOKEN_VERSION
+) -> str:
+    return _digest(SESSION_DOMAIN, pepper, session_id, secret, token_version)
+
+
+def verify_session_digest(
+    *,
+    pepper: str,
+    session_id: str,
+    secret: str,
+    expected_digest: str,
+    token_version: str = TOKEN_VERSION,
+) -> bool:
+    actual = session_digest(
+        pepper=pepper, session_id=session_id, secret=secret, token_version=token_version
+    )
+    return hmac.compare_digest(actual, expected_digest)
+
+
+def session_csrf_token(*, pepper: str, session_id: str) -> str:
+    """Per-session CSRF token; unforgeable without the server pepper."""
+
+    key = validate_credential_pepper(pepper)
+    return hmac.new(key, CSRF_DOMAIN + b"\x00" + session_id.encode(), hashlib.sha256).hexdigest()
+
+
+def verify_session_csrf_token(*, pepper: str, session_id: str, presented: str | None) -> bool:
+    if not presented:
+        return False
+    return hmac.compare_digest(session_csrf_token(pepper=pepper, session_id=session_id), presented)

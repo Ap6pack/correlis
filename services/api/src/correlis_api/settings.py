@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +30,13 @@ class Settings:
     operator_rate_limit_burst: int = 120
     collector_rate_limit_per_minute: int = 1200
     collector_rate_limit_burst: int = 240
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = field(default=None, repr=False)
+    oidc_redirect_uri: str | None = None
+    oidc_scopes: str = "openid"
+    session_lifetime_minutes: int = 720
+    session_cookie_secure: bool = True
 
     def __post_init__(self) -> None:
         try:
@@ -102,6 +110,31 @@ class Settings:
             object.__setattr__(self, name, value)
         object.__setattr__(self, "alembic_config_path", Path(self.alembic_config_path))
         object.__setattr__(self, "rate_limit_enabled", _parse_bool(self.rate_limit_enabled))
+        object.__setattr__(
+            self,
+            "session_cookie_secure",
+            _parse_bool(self.session_cookie_secure, "CORRELIS_SESSION_COOKIE_SECURE"),
+        )
+        try:
+            lifetime = int(self.session_lifetime_minutes)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("CORRELIS_SESSION_LIFETIME_MINUTES is invalid") from exc
+        if not 5 <= lifetime <= 43_200:
+            raise ValueError("CORRELIS_SESSION_LIFETIME_MINUTES must be from 5 through 43200")
+        object.__setattr__(self, "session_lifetime_minutes", lifetime)
+        oidc = {
+            "CORRELIS_OIDC_ISSUER": self.oidc_issuer,
+            "CORRELIS_OIDC_CLIENT_ID": self.oidc_client_id,
+            "CORRELIS_OIDC_REDIRECT_URI": self.oidc_redirect_uri,
+        }
+        if any(oidc.values()) and not all(oidc.values()):
+            missing = sorted(name for name, value in oidc.items() if not value)
+            raise ValueError(f"OIDC sign-in also requires {', '.join(missing)}")
+        if self.oidc_issuer:
+            _require_secure_url(self.oidc_issuer, "CORRELIS_OIDC_ISSUER")
+            _require_secure_url(self.oidc_redirect_uri, "CORRELIS_OIDC_REDIRECT_URI")
+            if "openid" not in str(self.oidc_scopes).split():
+                raise ValueError("CORRELIS_OIDC_SCOPES must include openid")
         for name, label in (
             ("operator_rate_limit_per_minute", "CORRELIS_OPERATOR_RATE_LIMIT_PER_MINUTE"),
             ("operator_rate_limit_burst", "CORRELIS_OPERATOR_RATE_LIMIT_BURST"),
@@ -147,14 +180,25 @@ class Settings:
                 "CORRELIS_COLLECTOR_RATE_LIMIT_PER_MINUTE", "1200"
             ),
             collector_rate_limit_burst=os.getenv("CORRELIS_COLLECTOR_RATE_LIMIT_BURST", "240"),
+            oidc_issuer=os.getenv("CORRELIS_OIDC_ISSUER") or None,
+            oidc_client_id=os.getenv("CORRELIS_OIDC_CLIENT_ID") or None,
+            oidc_client_secret=os.getenv("CORRELIS_OIDC_CLIENT_SECRET") or None,
+            oidc_redirect_uri=os.getenv("CORRELIS_OIDC_REDIRECT_URI") or None,
+            oidc_scopes=os.getenv("CORRELIS_OIDC_SCOPES", "openid"),
+            session_lifetime_minutes=os.getenv("CORRELIS_SESSION_LIFETIME_MINUTES", "720"),
+            session_cookie_secure=os.getenv("CORRELIS_SESSION_COOKIE_SECURE", "true"),
         )
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_redirect_uri)
 
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 
-def _parse_bool(value: object) -> bool:
+def _parse_bool(value: object, label: str = "CORRELIS_RATE_LIMIT_ENABLED") -> bool:
     if isinstance(value, bool):
         return value
     text = str(value).strip().lower()
@@ -162,4 +206,20 @@ def _parse_bool(value: object) -> bool:
         return True
     if text in _FALSE:
         return False
-    raise ValueError("CORRELIS_RATE_LIMIT_ENABLED must be true or false")
+    raise ValueError(f"{label} must be true or false")
+
+
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _require_secure_url(value: str | None, label: str) -> None:
+    """Require https, allowing plain http only for loopback development hosts."""
+
+    parsed = urlparse(str(value or ""))
+    if not parsed.netloc:
+        raise ValueError(f"{label} must be an absolute URL")
+    if parsed.scheme == "https":
+        return
+    if parsed.scheme == "http" and parsed.hostname in _LOOPBACK_HOSTS:
+        return
+    raise ValueError(f"{label} must use https (http is allowed only for loopback hosts)")

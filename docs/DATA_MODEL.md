@@ -217,6 +217,18 @@ required role for authorization. Missing grants and insufficient roles are recor
 reason codes even though clients will see the same response. Like collector audit events, these
 rows never contain tokens, secrets, digests, or request bodies.
 
+### `operator_oidc_identities`
+
+Migration `0013_operator_sessions` adds administrator-created links from an OIDC identity
+(`issuer`, `subject`) to an operator, with who linked it and when. Only linked identities can sign
+in; deleting a link revokes the sessions created through it.
+
+### `operator_sessions`
+
+Browser sessions keyed by `session_id`, referencing the operator and the OIDC identity that created
+them. Rows store an HMAC digest of the session secret (never the cookie value), a mandatory
+`expires_at`, an optional `revoked_at`, and `last_seen_at`.
+
 ## Ingestion data-model notes
 
 Authenticated ingestion introduces no new persistence table. Observations and evidence references continue to be stored immutably in the existing tables. The submitted `ingest_time` is canonical normalized-observation data and participates in immutable observation identity, while `inserted_at` is the database storage timestamp assigned by the platform. Tenant and source values are authorized against the authenticated collector principal before persistence, and the stored observation copy uses that trusted principal scope.
