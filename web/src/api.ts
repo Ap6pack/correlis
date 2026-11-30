@@ -248,6 +248,39 @@ export interface GrantEvent {
   occurred_at: string;
 }
 
+export interface CollectorCredential {
+  credential_id: string;
+  name: string;
+  state: "active" | "expired" | "revoked";
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface TenantCollector {
+  collector_id: string;
+  name: string;
+  source: string;
+  status: "enabled" | "disabled";
+  created_at: string;
+  disabled_at: string | null;
+  last_authenticated_at: string | null;
+  latest_event_time: string | null;
+  auth_failures_24h: number;
+  credentials: CollectorCredential[];
+}
+
+export interface CollectorEvent {
+  event_id: string;
+  collector_id: string;
+  credential_id: string | null;
+  action: "credential_revoked" | "collector_disabled" | "collector_enabled";
+  actor_operator_id: string;
+  request_id: string | null;
+  occurred_at: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -364,6 +397,18 @@ export const api = {
     request<{ change: "granted" | "role_changed" | "unchanged"; grant: TenantGrant }>(
       `${adminBase(tenant)}/grants/${encodeURIComponent(operatorId)}`,
       { method: "PUT", body: { role } },
+    ),
+  collectors: (tenant: string) => request<{ items: TenantCollector[] }>(`${adminBase(tenant)}/collectors`),
+  collectorEvents: (tenant: string) => request<{ items: CollectorEvent[] }>(`${adminBase(tenant)}/collector-events`),
+  revokeCollectorCredential: (tenant: string, collectorId: string, credentialId: string) =>
+    request<{ change: "changed" | "unchanged" }>(
+      `${adminBase(tenant)}/collectors/${encodeURIComponent(collectorId)}/credentials/${encodeURIComponent(credentialId)}/revoke`,
+      { method: "POST" },
+    ),
+  setCollectorEnabled: (tenant: string, collectorId: string, enabled: boolean) =>
+    request<{ change: "changed" | "unchanged" }>(
+      `${adminBase(tenant)}/collectors/${encodeURIComponent(collectorId)}/${enabled ? "enable" : "disable"}`,
+      { method: "POST" },
     ),
   revokeGrant: (tenant: string, operatorId: string) =>
     request<void>(`${adminBase(tenant)}/grants/${encodeURIComponent(operatorId)}`, { method: "DELETE" }),

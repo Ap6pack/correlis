@@ -230,3 +230,88 @@ def test_grant_management_is_audited_and_keeps_an_admin(env):
         ("newbie", "granted", None, "viewer", "root"),
     ]
     assert all(e["request_id"] for e in events)
+
+
+def test_collector_administration(env):
+    from correlis_store import CollectorRepository
+
+    client, sf, headers = env
+    root = headers["root"]
+    for who in ("ana", "vic"):
+        assert client.get(f"{BASE}/collectors", headers=headers[who]).status_code == 404
+        assert client.get(f"{BASE}/collector-events", headers=headers[who]).status_code == 404
+        assert (
+            client.post(
+                f"{BASE}/collectors/demo-suricata/disable", headers=headers[who]
+            ).status_code
+            == 404
+        )
+
+    collectors = CollectorRepository(sf)
+    collectors.create_collector(tenant_id="other", collector_id="x", name="X", source="suricata")
+    foreign = collectors.issue_credential("other", "x", name="t", pepper=PEPPER).credential
+    fresh = collectors.issue_credential("demo", "demo-suricata", name="fresh", pepper=PEPPER)
+    bearer = {"Authorization": f"Bearer {fresh.token}"}
+    readback = "/api/v1/observations?limit=1"
+    assert client.get(readback, headers=bearer).status_code == 200
+
+    items = {
+        c["collector_id"]: c for c in client.get(f"{BASE}/collectors", headers=root).json()["items"]
+    }
+    assert "demo-suricata" in items and all(cid.startswith("demo-") for cid in items)
+    suricata = items["demo-suricata"]
+    assert suricata["source"] == "suricata" and suricata["status"] == "enabled"
+    assert suricata["latest_event_time"] is not None
+    assert suricata["last_authenticated_at"] is not None
+    states = {c["name"]: c["state"] for c in suricata["credentials"]}
+    assert states["fresh"] == "active"
+    assert "x" not in items, "other tenants' collectors are not listed"
+    assert all("secret" not in str(c) and "digest" not in str(c) for c in suricata["credentials"])
+
+    revoke = f"{BASE}/collectors/demo-suricata/credentials/{fresh.credential.credential_id}/revoke"
+    assert client.post(revoke, headers=root).json()["change"] == "changed"
+    assert client.post(revoke, headers=root).json()["change"] == "unchanged"
+    assert client.get(readback, headers=bearer).status_code == 401
+    after = next(
+        c
+        for c in client.get(f"{BASE}/collectors", headers=root).json()["items"]
+        if c["collector_id"] == "demo-suricata"
+    )
+    assert {c["name"]: c["state"] for c in after["credentials"]}["fresh"] == "revoked"
+    assert after["auth_failures_24h"] >= 1
+
+    wrong_collector = (
+        f"{BASE}/collectors/demo-edr/credentials/{fresh.credential.credential_id}/revoke"
+    )
+    assert client.post(wrong_collector, headers=root).status_code == 404
+    other_tenant = f"{BASE}/collectors/x/credentials/{foreign.credential_id}/revoke"
+    assert client.post(other_tenant, headers=root).status_code == 404
+    assert client.post(f"{BASE}/collectors/x/disable", headers=root).status_code == 404
+
+    second = collectors.issue_credential("demo", "demo-suricata", name="second", pepper=PEPPER)
+    second_bearer = {"Authorization": f"Bearer {second.token}"}
+    assert (
+        client.post(f"{BASE}/collectors/demo-suricata/disable", headers=root).json()["change"]
+        == "changed"
+    )
+    assert client.get(readback, headers=second_bearer).status_code == 401, (
+        "disabled collectors cannot sign in"
+    )
+    assert (
+        client.post(f"{BASE}/collectors/demo-suricata/disable", headers=root).json()["change"]
+        == "unchanged"
+    )
+    assert (
+        client.post(f"{BASE}/collectors/demo-suricata/enable", headers=root).json()["change"]
+        == "changed"
+    )
+    assert client.get(readback, headers=second_bearer).status_code == 200
+
+    events = client.get(f"{BASE}/collector-events", headers=root).json()["items"]
+    assert [(e["collector_id"], e["action"], e["actor_operator_id"]) for e in events] == [
+        ("demo-suricata", "collector_enabled", "root"),
+        ("demo-suricata", "collector_disabled", "root"),
+        ("demo-suricata", "credential_revoked", "root"),
+    ]
+    assert events[2]["credential_id"] == fresh.credential.credential_id
+    assert all(e["request_id"] for e in events)

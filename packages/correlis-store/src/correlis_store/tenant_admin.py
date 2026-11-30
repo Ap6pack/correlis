@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
@@ -24,10 +24,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .attack_scene_policy import policy_prunes_disputed
 from .attack_scene_projection import ATTACK_SCENE_PROJECTOR_NAME
+from .collectors import CollectorStatus
 from .models import (
     AttackSceneProjectionConfigRecord,
+    CollectorAdminEventRecord,
+    CollectorAuthEventRecord,
+    CollectorCredentialRecord,
+    CollectorRecord,
     CorrelationProjectionConfigRecord,
     ObservationIngestEntryRecord,
+    ObservationRecord,
     OperatorGrantEventRecord,
     OperatorRecord,
     OperatorTenantGrantRecord,
@@ -39,6 +45,10 @@ from .operators import OperatorRole, OperatorStatus
 from .relationship_projection import CORRELATION_PROJECTOR_NAME
 
 BACKLOG_CAP = 10_000
+
+
+class TenantCollectorNotFound(LookupError):
+    """No such collector, or credential of that collector, in this tenant."""
 
 
 class LastTenantAdministrator(Exception):
@@ -97,6 +107,42 @@ class GrantEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class TenantCollectorCredential:
+    credential_id: str
+    name: str
+    state: str
+    created_at: datetime
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class TenantCollector:
+    collector_id: str
+    name: str
+    source: str
+    status: str
+    created_at: datetime
+    disabled_at: datetime | None
+    last_authenticated_at: datetime | None
+    latest_event_time: datetime | None
+    auth_failures_24h: int
+    credentials: list[TenantCollectorCredential]
+
+
+@dataclass(frozen=True, slots=True)
+class CollectorAdminEvent:
+    event_id: str
+    collector_id: str
+    credential_id: str | None
+    action: str
+    actor_operator_id: str
+    request_id: str | None
+    occurred_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class GrantActor:
     operator_id: str
     credential_id: str | None
@@ -130,6 +176,10 @@ def _config(session: Session, name: str, version: str) -> dict[str, Any] | None:
             "prunes_disputed_relationships": policy_prunes_disputed(row.policy_manifest_json),
         }
     return None
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 class TenantAdministration:
@@ -245,6 +295,164 @@ class TenantAdministration:
                     r.first_failed_at,
                     r.last_failed_at,
                     r.resolved_at,
+                )
+                for r in rows
+            ]
+
+    # Collectors -------------------------------------------------------------
+
+    def collectors(self, tenant_id: str) -> list[TenantCollector]:
+        now = self._now()
+        since = now - timedelta(hours=24)
+        with self._scope() as s:
+            collectors = s.scalars(
+                select(CollectorRecord)
+                .where(CollectorRecord.tenant_id == tenant_id)
+                .order_by(CollectorRecord.collector_id)
+            ).all()
+            credentials: dict[str, list[TenantCollectorCredential]] = {}
+            for r in s.scalars(
+                select(CollectorCredentialRecord)
+                .where(CollectorCredentialRecord.tenant_id == tenant_id)
+                .order_by(
+                    CollectorCredentialRecord.created_at, CollectorCredentialRecord.credential_id
+                )
+            ):
+                if r.revoked_at is not None:
+                    state = "revoked"
+                elif r.expires_at is not None and _aware(r.expires_at) <= now:
+                    state = "expired"
+                else:
+                    state = "active"
+                credentials.setdefault(r.collector_id, []).append(
+                    TenantCollectorCredential(
+                        r.credential_id,
+                        r.name,
+                        state,
+                        r.created_at,
+                        r.expires_at,
+                        r.revoked_at,
+                        r.last_used_at,
+                    )
+                )
+            failures = dict(
+                s.execute(
+                    select(CollectorAuthEventRecord.collector_id, func.count())
+                    .where(
+                        CollectorAuthEventRecord.tenant_id == tenant_id,
+                        CollectorAuthEventRecord.outcome == "rejected",
+                        CollectorAuthEventRecord.occurred_at >= since,
+                    )
+                    .group_by(CollectorAuthEventRecord.collector_id)
+                ).all()
+            )
+            latest: dict[str, datetime | None] = {}
+            for source in {c.source for c in collectors}:
+                latest[source] = s.scalar(
+                    select(func.max(ObservationRecord.event_time)).where(
+                        ObservationRecord.tenant_id == tenant_id, ObservationRecord.source == source
+                    )
+                )
+            return [
+                TenantCollector(
+                    c.collector_id,
+                    c.name,
+                    c.source,
+                    c.status,
+                    c.created_at,
+                    c.disabled_at,
+                    c.last_authenticated_at,
+                    latest.get(c.source),
+                    int(failures.get(c.collector_id, 0)),
+                    credentials.get(c.collector_id, []),
+                )
+                for c in collectors
+            ]
+
+    def _collector_event(
+        self, s, tenant_id, collector_id, credential_id, action, actor: GrantActor
+    ):
+        s.add(
+            CollectorAdminEventRecord(
+                event_id=str(uuid.uuid4()),
+                tenant_id=tenant_id,
+                collector_id=collector_id,
+                credential_id=credential_id,
+                action=action,
+                actor_operator_id=actor.operator_id,
+                actor_credential_id=actor.credential_id,
+                request_id=actor.request_id,
+                occurred_at=self._now(),
+            )
+        )
+
+    def revoke_collector_credential(
+        self, tenant_id: str, collector_id: str, credential_id: str, *, actor: GrantActor
+    ) -> bool:
+        """Revoke one credential; return False if it was already revoked."""
+
+        with self._scope() as s:
+            r = s.get(CollectorCredentialRecord, credential_id)
+            if r is None or r.tenant_id != tenant_id or r.collector_id != collector_id:
+                raise TenantCollectorNotFound(credential_id)
+            if r.revoked_at is not None:
+                return False
+            r.revoked_at = self._now()
+            self._collector_event(
+                s, tenant_id, collector_id, credential_id, "credential_revoked", actor
+            )
+            s.commit()
+            return True
+
+    def set_collector_enabled(
+        self, tenant_id: str, collector_id: str, enabled: bool, *, actor: GrantActor
+    ) -> bool:
+        """Enable or disable a collector; return False if it was already in that state."""
+
+        target = CollectorStatus.ENABLED.value if enabled else CollectorStatus.DISABLED.value
+        with self._scope() as s:
+            r = s.get(CollectorRecord, {"tenant_id": tenant_id, "collector_id": collector_id})
+            if r is None:
+                raise TenantCollectorNotFound(collector_id)
+            if r.status == target:
+                return False
+            now = self._now()
+            r.status = target
+            r.disabled_at = None if enabled else now
+            r.updated_at = now
+            self._collector_event(
+                s,
+                tenant_id,
+                collector_id,
+                None,
+                "collector_enabled" if enabled else "collector_disabled",
+                actor,
+            )
+            s.commit()
+            return True
+
+    def collector_events(self, tenant_id: str, *, limit: int = 50) -> list[CollectorAdminEvent]:
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        with self._scope() as s:
+            rows = s.scalars(
+                select(CollectorAdminEventRecord)
+                .where(CollectorAdminEventRecord.tenant_id == tenant_id)
+                .order_by(
+                    CollectorAdminEventRecord.occurred_at.desc(),
+                    CollectorAdminEventRecord.event_id,
+                )
+                .limit(limit)
+            ).all()
+            return [
+                CollectorAdminEvent(
+                    r.event_id,
+                    r.collector_id,
+                    r.credential_id,
+                    r.action,
+                    r.actor_operator_id,
+                    r.request_id,
+                    r.occurred_at,
                 )
                 for r in rows
             ]

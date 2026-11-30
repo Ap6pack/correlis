@@ -210,6 +210,14 @@ constraint. Roles are ordered, so a higher role satisfies a lower requirement. R
 granted the role and when. Revoking a grant deletes the row; the audit trail lives in
 `operator_auth_events` and, for changes made through the admin API, `operator_grant_events`.
 
+### `collector_admin_events`
+
+Append-only audit of collector changes made through the tenant admin API (migration
+`0017_collector_admin_events`): `event_id`, `tenant_id`, `collector_id`, the affected
+`credential_id` when one was revoked, `action` (`credential_revoked`, `collector_disabled`, or
+`collector_enabled`), the acting operator and credential, the request ID, and `occurred_at`,
+indexed by tenant and time.
+
 ### `operator_grant_events`
 
 Append-only audit of grant changes made through the tenant admin API (migration

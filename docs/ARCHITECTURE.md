@@ -53,8 +53,9 @@ The target architecture above is the destination, not the current deployment. To
   over tenant-scoped HTTP routes using bearer tokens, and analysts record actions
   that the scene projector applies (`contained`, `closed`) and review relationships
   (`confirmed`, `rejected`, `suppressed`). Tenant administrators read projector status
-  scoped to their tenant and manage the tenant's grants, audited and never leaving the tenant
-  without an enabled administrator.
+  scoped to their tenant, manage the tenant's grants (audited, never leaving the tenant
+  without an enabled administrator), and see and cut off collectors: revoke credentials or
+  disable a collector, also audited.
 - **Web app:** an initial React and TypeScript investigation app (`web/`) served at `/app`
   covers sign-in, scene lists and detail with an attack graph and timeline, review
   annotations, scene actions, relationship and entity exploration, and relationship review.

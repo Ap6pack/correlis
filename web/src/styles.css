@@ -96,3 +96,6 @@ svg a:hover .edge, svg a:focus .edge { stroke-width: 3; }
 .decision-contained { fill: var(--contained); }
 .decision-closed { fill: var(--closed); }
 .decision-label { fill: var(--fg); }
+.collector { border-top: 1px solid var(--border); padding: 0.5rem 0; }
+.collector h4 { margin: 0.25rem 0; }
+.collector-disabled, .credential-revoked, .credential-expired { color: var(--danger); }
