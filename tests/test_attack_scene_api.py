@@ -194,6 +194,8 @@ def test_get_scene_and_lineage(env):
             "to_state": "confirmed",
             "reason_code": "COR-SEQ-002",
             "created_at": body["state_transitions"][0]["created_at"],
+            # This fixture writes scene rows without the trigger observation itself.
+            "trigger": None,
         }
     ]
     _assert_no_sequences(body)

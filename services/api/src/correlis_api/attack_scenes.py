@@ -34,6 +34,7 @@ from correlis_store import (
     list_scene_actions,
     summarize_scene_reviews,
 )
+from correlis_store.analyst_actions import TriggerDescription, describe_triggers
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -143,12 +144,22 @@ class SceneObservationMember(BaseModel):
     event_time: datetime
 
 
+class TransitionTrigger(BaseModel):
+    kind: str
+    occurred_at: datetime
+    action_type: str | None = None
+    actor_display_name: str | None = None
+    target_type: str | None = None
+    target_id: str | None = None
+
+
 class SceneStateTransition(BaseModel):
     trigger_observation_id: str
     from_state: IncidentState
     to_state: IncidentState
     reason_code: str
     created_at: datetime
+    trigger: TransitionTrigger | None = None
 
 
 class AttackSceneLineageResponse(BaseModel):
@@ -214,12 +225,30 @@ def _edge_fields(edge: ProjectedRelationship | None) -> dict[str, str | None]:
     }
 
 
+def _trigger(value: TriggerDescription | None) -> TransitionTrigger | None:
+    if value is None:
+        return None
+    return TransitionTrigger(
+        kind=value.kind,
+        occurred_at=value.occurred_at,
+        action_type=value.action_type,
+        actor_display_name=value.actor_display_name,
+        target_type=value.target_type,
+        target_id=value.target_id,
+    )
+
+
 def _lineage(session: Session, request_id: str, tenant_id: str, lineage: AttackSceneLineage):
     member_ids = [r.relationship_id for r in lineage.relationships]
     reviews = get_relationship_reviews(session, tenant_id=tenant_id, relationship_ids=member_ids)
     summary = summarize_scene_reviews(lineage.scene.scene_id, member_ids, reviews)
     edges = RelationshipRepository(session).get_relationships(
         lineage.scene.relationship_projection_version, tenant_id, member_ids
+    )
+    triggers = describe_triggers(
+        session,
+        tenant_id=tenant_id,
+        observation_ids=[t.trigger_observation_id for t in lineage.state_transitions],
     )
     nodes = EntityRepository(session).get_entities(
         lineage.scene.entity_projection_version,
@@ -263,6 +292,7 @@ def _lineage(session: Session, request_id: str, tenant_id: str, lineage: AttackS
                 to_state=t.to_state,
                 reason_code=t.reason_code,
                 created_at=t.created_at,
+                trigger=_trigger(triggers.get(t.trigger_observation_id)),
             )
             for t in lineage.state_transitions
         ],

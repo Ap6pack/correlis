@@ -136,6 +136,8 @@ export function SceneDetail({
   const { scene } = lineage;
   const review = scene.review_summary;
   const canAct = role === "analyst" || role === "admin";
+  const entityLabels = new Map(lineage.entities.map((e) => [e.entity_id, e.label]));
+  const entityName = (id: string) => entityLabels.get(id) || id;
 
   return (
     <section>
@@ -189,7 +191,13 @@ export function SceneDetail({
             {lineage.state_transitions.map((t) => (
               <li key={`${t.trigger_observation_id}-${t.to_state}`}>
                 {label(t.from_state)} → <strong>{label(t.to_state)}</strong>{" "}
-                <span className="muted">({label(t.reason_code)})</span>
+                <span className="muted">
+                  ({label(t.reason_code)}
+                  {t.trigger?.kind === "analyst_action" && t.trigger.actor_display_name
+                    ? `, by ${t.trigger.actor_display_name}`
+                    : ""}
+                  {t.trigger ? `, ${formatTime(t.trigger.occurred_at)}` : ""})
+                </span>
               </li>
             ))}
           </ol>
@@ -205,9 +213,18 @@ export function SceneDetail({
           <ul>
             {lineage.relationships.map((r) => (
               <li key={r.relationship_id}>
-                <a href={href({ name: "relationship", tenant, relationshipId: r.relationship_id })}>
-                  <code>{r.relationship_id}</code>
-                </a>{" "}
+                <a
+                  href={href({ name: "relationship", tenant, relationshipId: r.relationship_id })}
+                  title={r.relationship_id}
+                >
+                  {r.relationship_type ? label(r.relationship_type) : <code>{r.relationship_id}</code>}
+                </a>
+                {r.source_entity_id && r.target_entity_id && (
+                  <span className="muted">
+                    {" "}
+                    {entityName(r.source_entity_id)} → {entityName(r.target_entity_id)}
+                  </span>
+                )}{" "}
                 <span className={`badge review-${r.review.status}`}>{label(r.review.status)}</span>
               </li>
             ))}
@@ -219,8 +236,14 @@ export function SceneDetail({
             {lineage.entities.map((e) => (
               <li key={e.entity_id}>
                 <a href={href({ name: "entity", tenant, entityId: e.entity_id })}>
-                  <code>{e.entity_id}</code>
+                  {e.label || <code>{e.entity_id}</code>}
                 </a>
+                {e.label && (
+                  <span className="muted">
+                    {" "}
+                    <code>{e.entity_id}</code>
+                  </span>
+                )}
               </li>
             ))}
           </ul>
