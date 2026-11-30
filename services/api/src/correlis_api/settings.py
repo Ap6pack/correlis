@@ -24,6 +24,11 @@ class Settings:
     stream_auth_recheck_seconds: float = 30.0
     stream_max_connections: int = 32
     stream_max_connections_per_collector: int = 2
+    rate_limit_enabled: bool = True
+    operator_rate_limit_per_minute: int = 600
+    operator_rate_limit_burst: int = 120
+    collector_rate_limit_per_minute: int = 1200
+    collector_rate_limit_burst: int = 240
 
     def __post_init__(self) -> None:
         try:
@@ -96,6 +101,20 @@ class Settings:
                 raise ValueError(f"{label} is invalid")
             object.__setattr__(self, name, value)
         object.__setattr__(self, "alembic_config_path", Path(self.alembic_config_path))
+        object.__setattr__(self, "rate_limit_enabled", _parse_bool(self.rate_limit_enabled))
+        for name, label in (
+            ("operator_rate_limit_per_minute", "CORRELIS_OPERATOR_RATE_LIMIT_PER_MINUTE"),
+            ("operator_rate_limit_burst", "CORRELIS_OPERATOR_RATE_LIMIT_BURST"),
+            ("collector_rate_limit_per_minute", "CORRELIS_COLLECTOR_RATE_LIMIT_PER_MINUTE"),
+            ("collector_rate_limit_burst", "CORRELIS_COLLECTOR_RATE_LIMIT_BURST"),
+        ):
+            try:
+                value = int(getattr(self, name))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{label} must be an integer from 1 through 1000000") from exc
+            if not 1 <= value <= 1_000_000:
+                raise ValueError(f"{label} must be an integer from 1 through 1000000")
+            object.__setattr__(self, name, value)
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -119,4 +138,28 @@ class Settings:
             stream_max_connections_per_collector=os.getenv(
                 "CORRELIS_STREAM_MAX_CONNECTIONS_PER_COLLECTOR", "2"
             ),
+            rate_limit_enabled=os.getenv("CORRELIS_RATE_LIMIT_ENABLED", "true"),
+            operator_rate_limit_per_minute=os.getenv(
+                "CORRELIS_OPERATOR_RATE_LIMIT_PER_MINUTE", "600"
+            ),
+            operator_rate_limit_burst=os.getenv("CORRELIS_OPERATOR_RATE_LIMIT_BURST", "120"),
+            collector_rate_limit_per_minute=os.getenv(
+                "CORRELIS_COLLECTOR_RATE_LIMIT_PER_MINUTE", "1200"
+            ),
+            collector_rate_limit_burst=os.getenv("CORRELIS_COLLECTOR_RATE_LIMIT_BURST", "240"),
         )
+
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
+def _parse_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in _TRUE:
+        return True
+    if text in _FALSE:
+        return False
+    raise ValueError("CORRELIS_RATE_LIMIT_ENABLED must be true or false")

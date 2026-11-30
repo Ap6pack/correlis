@@ -154,6 +154,11 @@ semantics; it must not be mistaken for the production data plane.
 Each boundary requires authentication, authorization, validation, size limits,
 rate limits, and auditability.
 
+The collector-to-ingest and projection/query-API boundaries apply per-principal token-bucket rate
+limits after authentication (per operator, and per tenant and collector), returning `429` with
+`Retry-After`. Limits are enforced per API process; a shared limiter is required before running
+several API processes behind one budget.
+
 ## Technology direction
 
 - Python for ingestion, schemas, correlation, and API services.

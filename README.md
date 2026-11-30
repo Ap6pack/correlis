@@ -170,6 +170,25 @@ The API exposes three health-check endpoints:
 
 Readiness checks never create tables or run migrations. Operators must run `make migrate` as a separate deployment step before expecting readiness to pass. Scenario endpoints remain usable as reference functionality, but later operational endpoints will require readiness.
 
+## Rate limiting
+
+Authenticated requests are rate limited per principal with a token bucket: per operator on
+operator routes, and per tenant and collector on collector routes (ingestion, readback, the
+observation stream, and `/collectors/me`). Budgets belong to the principal, not the credential,
+so issuing additional tokens does not raise them. A request over budget receives `429` with
+`code` `rate_limited` and a `Retry-After` header in seconds. Unauthenticated requests are
+rejected with `401` before any budget is consumed.
+
+| Setting | Default |
+|---|---|
+| `CORRELIS_RATE_LIMIT_ENABLED` | `true` |
+| `CORRELIS_OPERATOR_RATE_LIMIT_PER_MINUTE` / `_BURST` | `600` / `120` |
+| `CORRELIS_COLLECTOR_RATE_LIMIT_PER_MINUTE` / `_BURST` | `1200` / `240` |
+
+A batch ingestion request counts as one request; the batch size limit bounds its items. Buckets
+live in each API process's memory, so with several API processes each enforces its own budget,
+and a restart resets them.
+
 ## Collector authentication
 
 Collectors authenticate with opaque bearer credentials formatted as `correlis_v1.<credential_id>.<secret>`. Generate a private server-held pepper before issuing credentials:

@@ -23,6 +23,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from .dependencies import get_database_session
+from .rate_limit import enforce
 from .request_context import get_request_id
 
 bearer = HTTPBearer(auto_error=False)
@@ -70,6 +71,10 @@ def get_authenticated_operator(
         request_path=request.url.path,
     )
     if decision.authenticated and decision.principal is not None:
+        enforce(
+            getattr(request.app.state, "operator_rate_limiter", None),
+            ("operator", decision.principal.operator_id),
+        )
         return decision.principal
     if decision.reason_code == OperatorAuthReasonCode.CREDENTIALS_MISSING:
         raise _bearer_error(REQUIRED)
