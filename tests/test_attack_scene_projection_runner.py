@@ -63,7 +63,7 @@ def test_all_tenant_roots_are_planned_across_500_item_pages(monkeypatch):
     first_page = tuple(f"root-{number:03}" for number in range(500))
     planner = Mock()
     planner.list_root_relationship_ids.side_effect = (first_page, ("root-final",))
-    planner.plan_scene.side_effect = lambda **kwargs: SimpleNamespace(
+    planner.plan_scene_outcome.side_effect = lambda **kwargs: SimpleNamespace(
         root_relationship_id=kwargs["root_relationship_id"]
     )
     monkeypatch.setattr(handler_module, "AttackSceneMembershipPlanner", Mock(return_value=planner))
@@ -73,7 +73,7 @@ def test_all_tenant_roots_are_planned_across_500_item_pages(monkeypatch):
 
     handler(session, item())
 
-    assert planner.plan_scene.call_count == 501
+    assert planner.plan_scene_outcome.call_count == 501
     assert handler._persist_plan.call_count == 501
     assert (
         planner.list_root_relationship_ids.call_args_list[1].kwargs["after_relationship_id"]
@@ -84,7 +84,7 @@ def test_all_tenant_roots_are_planned_across_500_item_pages(monkeypatch):
 def test_listed_root_that_cannot_be_planned_is_an_invariant(monkeypatch):
     planner = Mock()
     planner.list_root_relationship_ids.return_value = ("root",)
-    planner.plan_scene.return_value = None
+    planner.plan_scene_outcome.return_value = None
     monkeypatch.setattr(handler_module, "AttackSceneMembershipPlanner", Mock(return_value=planner))
 
     with pytest.raises(AttackSceneProjectionInvariantError):

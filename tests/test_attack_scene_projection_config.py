@@ -4,16 +4,36 @@ import pytest
 from correlis_store import (
     BUILTIN_ATTACK_SCENE_POLICY,
     BUILTIN_ATTACK_SCENE_POLICY_CATALOG,
+    DEFAULT_ATTACK_SCENE_POLICY_VERSION,
+    REVIEW_PRUNING_ATTACK_SCENE_POLICY,
     AttackScenePolicyCatalog,
     AttackScenePolicyDefinition,
     AttackScenePolicyNotFound,
     attack_scene_id,
+    policy_prunes_disputed,
     resolve_attack_scene_policy,
 )
 
 
 def test_builtin_attack_scene_policy_is_exact_and_deterministic():
-    assert BUILTIN_ATTACK_SCENE_POLICY_CATALOG.list() == (BUILTIN_ATTACK_SCENE_POLICY,)
+    assert BUILTIN_ATTACK_SCENE_POLICY_CATALOG.list() == (
+        BUILTIN_ATTACK_SCENE_POLICY,
+        REVIEW_PRUNING_ATTACK_SCENE_POLICY,
+    )
+    # Stored configurations are verified against these hashes; they must never change.
+    assert BUILTIN_ATTACK_SCENE_POLICY.manifest_sha256() == (
+        "cf1828c6330b1cd3f287d28d71e0eca9c3d57be0d0a28a86b58145482aa0fc85"
+    )
+    assert REVIEW_PRUNING_ATTACK_SCENE_POLICY.manifest_sha256() == (
+        "43524084395350798c0ed56f9c77aa4426f2f86cdfb41b142e730095c48c6431"
+    )
+    v2 = REVIEW_PRUNING_ATTACK_SCENE_POLICY.manifest
+    assert {k: v for k, v in v2.items() if k != "analyst_review"} == (
+        BUILTIN_ATTACK_SCENE_POLICY.manifest
+    )
+    assert policy_prunes_disputed(v2)
+    assert not policy_prunes_disputed(BUILTIN_ATTACK_SCENE_POLICY.manifest)
+    assert DEFAULT_ATTACK_SCENE_POLICY_VERSION == "2"
     assert resolve_attack_scene_policy("correlis-root-chain", "1") is BUILTIN_ATTACK_SCENE_POLICY
     assert len(BUILTIN_ATTACK_SCENE_POLICY.manifest_sha256()) == 64
     assert (
@@ -29,7 +49,7 @@ def test_builtin_attack_scene_policy_is_exact_and_deterministic():
     }
 
 
-@pytest.mark.parametrize("name, version", [("unknown", "1"), ("correlis-root-chain", "2")])
+@pytest.mark.parametrize("name, version", [("unknown", "1"), ("correlis-root-chain", "3")])
 def test_policy_resolution_has_no_fallback(name, version):
     with pytest.raises(AttackScenePolicyNotFound):
         resolve_attack_scene_policy(name, version)

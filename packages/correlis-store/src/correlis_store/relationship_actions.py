@@ -7,9 +7,10 @@ Relationship IDs are deterministic across relationship projection versions, so
 a review applies to the same edge in every graph version. Derivation, run order,
 and projection rebuilds never change a review.
 
-Reviews do not yet alter correlation or Attack Scene membership; they record the
-analyst's judgement alongside the edge's own observed or deterministic
-provenance.
+Reviews never rewrite an edge's own observed or deterministic provenance or the
+correlation projection's derivation lineage. Attack Scene projections whose
+policy prunes disputed edges read reviews *as of* the ingest sequence they plan
+at (``disputed_relationships_as_of``), so rebuilds reproduce the same result.
 """
 
 from __future__ import annotations
@@ -19,12 +20,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 
+from correlis_ontology import ANALYST_ACTION_SOURCE
 from correlis_schema import (
     ActionTargetType,
+    EventClass,
     Observation,
     OperationalAction,
     OperationalActionType,
 )
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .analyst_actions import (
@@ -36,7 +40,9 @@ from .analyst_actions import (
     iter_target_actions,
     list_target_actions,
     record_analyst_action,
+    target_action_from_observation,
 )
+from .models import ObservationIngestEntryRecord, ObservationRecord
 from .observation_queries import ObservationPageAnchor
 from .operators import OperatorTenantContext
 from .relationship_repository import RelationshipRepository
@@ -157,6 +163,49 @@ def get_relationship_reviews(
     finally:
         if owned:
             session.close()
+
+
+DISPUTED_REVIEW_STATUSES = frozenset(
+    {RelationshipReviewStatus.REJECTED, RelationshipReviewStatus.SUPPRESSED}
+)
+
+
+def disputed_relationships_as_of(
+    session: Session, *, tenant_id: str, through_ingest_sequence: int
+) -> dict[str, RelationshipReviewStatus]:
+    """Relationships whose review is rejected or suppressed, counting only actions
+    ingested at or before ``through_ingest_sequence``.
+
+    The deciding action is the latest by ``(event_time, observation_id)`` among
+    those, matching read-time review status once every action is ingested.
+    """
+
+    rows = session.execute(
+        select(ObservationRecord.payload_json)
+        .join(
+            ObservationIngestEntryRecord,
+            (ObservationIngestEntryRecord.tenant_id == ObservationRecord.tenant_id)
+            & (ObservationIngestEntryRecord.observation_id == ObservationRecord.observation_id),
+        )
+        .where(
+            ObservationRecord.tenant_id == tenant_id,
+            ObservationRecord.source == ANALYST_ACTION_SOURCE,
+            ObservationRecord.event_class == EventClass.ANALYST_ACTION.value,
+            ObservationIngestEntryRecord.ingest_sequence <= through_ingest_sequence,
+        )
+        .order_by(ObservationRecord.event_time, ObservationRecord.observation_id)
+    ).scalars()
+    latest: dict[str, RelationshipReviewStatus] = {}
+    for payload in rows:
+        parsed = target_action_from_observation(
+            Observation.model_validate(payload), ActionTargetType.RELATIONSHIP
+        )
+        if parsed is None:
+            continue
+        status = RELATIONSHIP_REVIEW_RULES.get(parsed[0])
+        if status is not None:
+            latest[parsed[1]] = status
+    return {rid: status for rid, status in latest.items() if status in DISPUTED_REVIEW_STATUSES}
 
 
 class RelationshipActionRecorder:

@@ -7,7 +7,11 @@ from correlis_schema import IncidentState
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .attack_scene_planner import AttackSceneMembershipPlanner, AttackScenePlan
+from .attack_scene_planner import (
+    AttackSceneMembershipPlanner,
+    AttackScenePlan,
+    AttackSceneWithdrawal,
+)
 from .attack_scene_projection import ATTACK_SCENE_PROJECTOR_NAME, AttackSceneProjectionConfig
 from .models import (
     AttackSceneEntityRecord,
@@ -33,6 +37,9 @@ class AttackSceneProjectionHandler:
         "deterministic_exploit_observed",
         "deterministic_compromise_confirmed",
     }
+    REVIEW_DISPUTED = "analyst_review_disputed"
+    REVIEW_RESTORED = "analyst_review_restored"
+    _ANALYST_STATES = (IncidentState.CONTAINED, IncidentState.CLOSED)
     _STATE_ORDER = {
         IncidentState.POTENTIAL: 0,
         IncidentState.OBSERVED: 1,
@@ -61,7 +68,7 @@ class AttackSceneProjectionHandler:
         tenant_id = item.observation.tenant_id
         boundary = item.ingest_sequence
         after: str | None = None
-        plans: list[AttackScenePlan] = []
+        plans: list[AttackScenePlan | AttackSceneWithdrawal] = []
         while True:
             roots = planner.list_root_relationship_ids(
                 tenant_id=tenant_id,
@@ -70,7 +77,7 @@ class AttackSceneProjectionHandler:
                 limit=self._PAGE_SIZE,
             )
             for root in roots:
-                plan = planner.plan_scene(
+                plan = planner.plan_scene_outcome(
                     tenant_id=tenant_id,
                     root_relationship_id=root,
                     through_ingest_sequence=boundary,
@@ -97,7 +104,12 @@ class AttackSceneProjectionHandler:
             return now
 
         for plan in plans:
-            self._persist_plan(session, plan, write_time)
+            if isinstance(plan, AttackSceneWithdrawal):
+                self._withdraw(session, plan, write_time)
+            else:
+                self._persist_plan(
+                    session, plan, write_time, item=item, prune=planner.prunes_disputed
+                )
         session.flush()
         self._apply_analyst_action(session, item, write_time)
 
@@ -147,8 +159,34 @@ class AttackSceneProjectionHandler:
         scene.updated_at = now
         session.flush()
 
+    def _withdraw(
+        self, session: Session, outcome: AttackSceneWithdrawal, write_time: Callable[[], datetime]
+    ) -> None:
+        """Mark a scene whose root no longer stands; its last membership is kept."""
+
+        scene = session.get(
+            AttackSceneRecord,
+            {
+                "projection_version": outcome.projection_version,
+                "tenant_id": outcome.tenant_id,
+                "scene_id": outcome.scene_id,
+            },
+        )
+        if scene is None or scene.withdrawn_reason == outcome.reason_code:
+            return
+        now = write_time()
+        scene.withdrawn_at = now
+        scene.withdrawn_reason = outcome.reason_code
+        scene.updated_at = now
+
     def _persist_plan(
-        self, session: Session, plan: AttackScenePlan, write_time: Callable[[], datetime]
+        self,
+        session: Session,
+        plan: AttackScenePlan,
+        write_time: Callable[[], datetime],
+        *,
+        item: SequencedObservation,
+        prune: bool = False,
     ) -> None:
         key = {
             "projection_version": plan.projection_version,
@@ -195,19 +233,60 @@ class AttackSceneProjectionHandler:
                     setattr(scene, name, value)
                     scene_changed = True
             current = IncidentState(scene.state)
-            if self._STATE_ORDER[plan.state] > self._STATE_ORDER[current] and current not in (
-                IncidentState.CONTAINED,
-                IncidentState.CLOSED,
+            if (
+                not prune
+                and self._STATE_ORDER[plan.state] > self._STATE_ORDER[current]
+                and current not in self._ANALYST_STATES
             ):
                 scene.state = str(plan.state)
                 scene_changed = True
+            if prune and scene.withdrawn_reason is not None:
+                scene.withdrawn_at = None
+                scene.withdrawn_reason = None
+                scene_changed = True
 
-        scene_changed |= self._persist_relationships(session, plan, write_time)
-        scene_changed |= self._persist_entities(session, plan, write_time)
-        scene_changed |= self._persist_observations(session, plan, write_time)
-        scene_changed |= self._persist_transitions(session, plan, write_time)
+        scene_changed |= self._persist_relationships(session, plan, write_time, prune)
+        scene_changed |= self._persist_entities(session, plan, write_time, prune)
+        scene_changed |= self._persist_observations(session, plan, write_time, prune)
+        transitions_changed, added = self._persist_transitions(session, plan, write_time)
+        scene_changed |= transitions_changed
+        if prune:
+            scene_changed |= self._follow_automatic_state(
+                session, scene, plan, added, item, write_time
+            )
         if scene_changed:
             scene.updated_at = write_time()
+
+    def _follow_automatic_state(
+        self, session, scene, plan, added: set[tuple[str, str]], item, write_time
+    ) -> bool:
+        """Move the scene to the plan's automatic state when reviews changed it.
+
+        Analyst states (contained, closed) are never overridden. A move the plan's
+        own new transition explains needs no extra record; otherwise the review
+        that caused it is recorded as the trigger.
+        """
+
+        current = IncidentState(scene.state)
+        if current in self._ANALYST_STATES or current == plan.state:
+            return False
+        if (str(current), str(plan.state)) not in added:
+            lower = self._STATE_ORDER[plan.state] < self._STATE_ORDER[current]
+            session.add(
+                AttackSceneStateTransitionRecord(
+                    projection_version=plan.projection_version,
+                    tenant_id=plan.tenant_id,
+                    scene_id=plan.scene_id,
+                    ingest_sequence=item.ingest_sequence,
+                    trigger_observation_id=item.observation.id,
+                    from_state=str(current),
+                    to_state=str(plan.state),
+                    reason_code=self.REVIEW_DISPUTED if lower else self.REVIEW_RESTORED,
+                    created_at=write_time(),
+                )
+            )
+        scene.state = str(plan.state)
+        return True
 
     @staticmethod
     def _scene_filter(model: type, plan: AttackScenePlan):
@@ -217,7 +296,7 @@ class AttackSceneProjectionHandler:
             model.scene_id == plan.scene_id,
         )
 
-    def _persist_relationships(self, session, plan, write_time) -> bool:
+    def _persist_relationships(self, session, plan, write_time, prune: bool = False) -> bool:
         existing = {
             row.relationship_id: row
             for row in session.scalars(
@@ -227,9 +306,13 @@ class AttackSceneProjectionHandler:
             )
         }
         planned = {value.relationship_id: value for value in plan.relationships}
-        if not set(existing) <= set(planned):
-            raise AttackSceneProjectionInvariantError("unexpected attack scene relationship")
         changed = False
+        stale = set(existing) - set(planned)
+        if stale and not prune:
+            raise AttackSceneProjectionInvariantError("unexpected attack scene relationship")
+        for relationship_id in sorted(stale):
+            session.delete(existing.pop(relationship_id))
+            changed = True
         for relationship_id, value in planned.items():
             row = existing.get(relationship_id)
             if row is None:
@@ -261,7 +344,7 @@ class AttackSceneProjectionHandler:
                 changed = True
         return changed
 
-    def _persist_entities(self, session, plan, write_time) -> bool:
+    def _persist_entities(self, session, plan, write_time, prune: bool = False) -> bool:
         existing = {
             row.entity_id: row
             for row in session.scalars(
@@ -271,9 +354,13 @@ class AttackSceneProjectionHandler:
             )
         }
         planned = {value.entity_id: value for value in plan.entities}
-        if not set(existing) <= set(planned):
-            raise AttackSceneProjectionInvariantError("unexpected attack scene entity")
         changed = False
+        stale = set(existing) - set(planned)
+        if stale and not prune:
+            raise AttackSceneProjectionInvariantError("unexpected attack scene entity")
+        for entity_id in sorted(stale):
+            session.delete(existing.pop(entity_id))
+            changed = True
         for entity_id, value in planned.items():
             row = existing.get(entity_id)
             if row is None:
@@ -305,7 +392,7 @@ class AttackSceneProjectionHandler:
                 changed = True
         return changed
 
-    def _persist_observations(self, session, plan, write_time) -> bool:
+    def _persist_observations(self, session, plan, write_time, prune: bool = False) -> bool:
         existing = {
             row.observation_id: row
             for row in session.scalars(
@@ -315,9 +402,13 @@ class AttackSceneProjectionHandler:
             )
         }
         planned = {value.observation_id: value for value in plan.observations}
-        if not set(existing) <= set(planned):
-            raise AttackSceneProjectionInvariantError("unexpected attack scene observation")
         changed = False
+        stale = set(existing) - set(planned)
+        if stale and not prune:
+            raise AttackSceneProjectionInvariantError("unexpected attack scene observation")
+        for observation_id in sorted(stale):
+            session.delete(existing.pop(observation_id))
+            changed = True
         for observation_id, value in planned.items():
             row = existing.get(observation_id)
             if row is None:
@@ -337,7 +428,7 @@ class AttackSceneProjectionHandler:
                 raise AttackSceneProjectionInvariantError("observation membership mismatch")
         return changed
 
-    def _persist_transitions(self, session, plan, write_time) -> bool:
+    def _persist_transitions(self, session, plan, write_time) -> tuple[bool, set[tuple[str, str]]]:
         rows = session.scalars(
             select(AttackSceneStateTransitionRecord).where(
                 *self._scene_filter(AttackSceneStateTransitionRecord, plan)
@@ -345,6 +436,7 @@ class AttackSceneProjectionHandler:
         ).all()
         existing = {(row.ingest_sequence, row.trigger_observation_id): row for row in rows}
         changed = False
+        added: set[tuple[str, str]] = set()
         for value in plan.state_transitions:
             if value.reason_code not in self._AUTOMATIC_REASONS:
                 raise AttackSceneProjectionInvariantError(
@@ -367,7 +459,8 @@ class AttackSceneProjectionHandler:
                         created_at=write_time(),
                     )
                 )
+                added.add((expected[0], expected[1]))
                 changed = True
             elif (row.from_state, row.to_state, row.reason_code) != expected:
                 raise AttackSceneProjectionInvariantError("state transition mismatch")
-        return changed
+        return changed, added

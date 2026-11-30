@@ -10,6 +10,7 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [state, setState] = useState("");
+  const [showWithdrawn, setShowWithdrawn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [pages, setPages] = useState(0);
@@ -22,7 +23,11 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
       setLoading(true);
       setError(null);
       try {
-        const page = await api.scenes(tenant, version, { after, state: state || undefined });
+        const page = await api.scenes(tenant, version, {
+          after,
+          state: state || undefined,
+          includeWithdrawn: showWithdrawn,
+        });
         setScenes((current) => (after ? [...current, ...page.items] : page.items));
         setNext(page.page.has_more ? page.page.next_after_scene_id : null);
         setPages((n) => (after ? n + 1 : 1));
@@ -33,7 +38,7 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
         setLoading(false);
       }
     },
-    [tenant, version, state],
+    [tenant, version, state, showWithdrawn],
   );
 
   useEffect(() => {
@@ -44,7 +49,10 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
   // "Load more" results are never replaced underneath the reader.
   const refresh = useCallback(async () => {
     try {
-      const page = await api.scenes(tenant, version, { state: state || undefined });
+      const page = await api.scenes(tenant, version, {
+        state: state || undefined,
+        includeWithdrawn: showWithdrawn,
+      });
       setScenes((current) => (changed(current, page.items) ? page.items : current));
       setNext(page.page.has_more ? page.page.next_after_scene_id : null);
       setUpdatedAt(Date.now());
@@ -52,7 +60,7 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
     } catch {
       setRefreshFailed(true);
     }
-  }, [tenant, version, state]);
+  }, [tenant, version, state, showWithdrawn]);
 
   const stream = useLiveRefresh({
     tenant,
@@ -77,6 +85,10 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
             ))}
           </select>
         </label>
+        <label>
+          <input type="checkbox" checked={showWithdrawn} onChange={(e) => setShowWithdrawn(e.target.checked)} /> Show
+          withdrawn
+        </label>
       </div>
       {error && <p role="alert" className="error">{error}</p>}
       {!loading && !error && scenes.length === 0 && <p className="muted">No Attack Scenes yet.</p>}
@@ -98,6 +110,14 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
                 </td>
                 <td>
                   <span className={`badge state-${scene.state}`}>{label(scene.state)}</span>
+                  {scene.withdrawn && (
+                    <>
+                      {" "}
+                      <span className="badge withdrawn" title={label(scene.withdrawn.reason_code)}>
+                        withdrawn
+                      </span>
+                    </>
+                  )}
                 </td>
                 <td>
                   {scene.review_summary.disputed ? (

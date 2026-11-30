@@ -23,6 +23,8 @@ class ProjectedAttackScene:
     uncertainty: tuple[str, ...]
     created_at: datetime
     updated_at: datetime
+    withdrawn_at: datetime | None = None
+    withdrawn_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

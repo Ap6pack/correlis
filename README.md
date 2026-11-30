@@ -43,8 +43,8 @@ Not yet built:
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
-- Pruning disputed edges from correlation or Attack Scene membership; rejected and
-  suppressed edges are reported on scenes but still participate.
+- Pruning disputed edges in the correlation projection itself: correlation rules still record
+  matches that rely on a disputed edge; Attack Scenes (policy v2) discount them.
 - Production deployment guidance (TLS termination, secrets management, backups); the
   container image and Compose stack target local and evaluation use.
 - Entity resolution and merging.
@@ -392,10 +392,36 @@ Every scene response (list, detail, and lineage) includes a `review_summary` of 
 relationship reviews on its member edges: `disputed` (any member rejected or suppressed), the
 root edge's ID, `root_review_status`, and `root_disputed`, and counts of `confirmed`, `rejected`,
 `suppressed`, and `unreviewed` members. Each relationship in the lineage carries its own
-`review`. These are annotations only: a disputed scene keeps its membership and state. Because
-reviews are derived from recorded actions at read time, the annotations update immediately,
-without a projector run. A list page computes all of its summaries with one membership query
-and one review scan.
+`review`. Because reviews are derived from recorded actions at read time, these annotations
+update immediately, without a projector run. A list page computes all of its summaries with one
+membership query and one review scan. Under policy v2 the scene projector also removes disputed
+edges from membership, as described below.
+
+### Disputed relationships leave scenes (policy v2)
+
+Scene projections registered with `correlis-root-chain/2`, the default for new registrations,
+act on analyst reviews. Policy v1 projections keep annotating only. When the projector plans a
+scene at an ingest sequence, it reads the reviews ingested up to that sequence; the latest
+review by event time decides each edge. An edge whose review is `rejected` or `suppressed`:
+
+- Drops out of the scene with every derivation that depends on it. Rejecting a `compromised`
+  edge removes it, the `moved_laterally_to` edges it supported, and their entities and
+  observations. The scene's automatic state follows: `confirmed` falls back to `observed`, and
+  the transition records the review as its trigger (`analyst_review_disputed`). `contained`
+  and `closed`, which analysts set, are never changed by a review.
+- If it is the root `exploited` edge, or every derivation of the root rests on a disputed
+  support, the scene is **withdrawn**. It keeps its last membership and state for review, gains
+  `withdrawn` (`reason_code`: `root_relationship_rejected`, `root_relationship_suppressed`, or
+  `root_support_disputed`, plus `withdrawn_at`), and is left out of scene lists unless
+  `include_withdrawn=true`.
+
+Confirming the edge again, or any later review that clears the dispute, restores the members
+and state on the next projector run (`analyst_review_restored`) and clears the withdrawal.
+Reviews take effect when the worker next runs, which is usually within seconds. Because the
+projector only counts reviews already in the ingest sequence it is processing, rebuilding a
+projection version reproduces the same membership, state history, and withdrawals. To adopt
+pruning for an existing v1 projection, register a new scene projection version with
+`--policy-version 2` and point readers at it.
 
 ### Entity and relationship HTTP API
 
@@ -503,7 +529,8 @@ and derivation lineage stay as they are. The review status is derived at read ti
 recorded actions, where the latest action wins, so it takes effect immediately without a
 projector run. It applies to the same relationship ID in every relationship projection version
 and survives rebuilds. Attack Scenes report reviews of their member edges (see
-`review_summary` above) but do not remove disputed edges from correlation or membership.
+`review_summary` above); scene projections on policy v2 also prune disputed edges from
+membership. The correlation projection is unchanged by reviews.
 
 Collectors cannot inject actions: collector ingestion rejects `analyst_action` observations, and
 the `correlis.action` source cannot be assigned to a collector.
@@ -838,8 +865,10 @@ The evaluator remains side-effect free. Durable writes occur only when an operat
 ### Attack Scene projection configuration
 
 `attack-scene-projection` is a reserved, configured projector. Each version binds exact
-entity, relationship, and correlation projection versions to the immutable built-in
-`correlis-root-chain/1` policy. Policy v1 gives a scene the deterministic identity of
+entity, relationship, and correlation projection versions to an immutable built-in
+policy: `correlis-root-chain/2` by default, or `correlis-root-chain/1` with
+`--policy-version 1`. Policy v2 is v1 plus pruning of analyst-disputed relationships (see
+"Disputed relationships leave scenes"); both manifests are pinned by SHA-256. Policy v1 gives a scene the deterministic identity of
 its deterministic `COR-SEQ-001` `exploited` root. `COR-SEQ-002` compromise and
 `COR-SEQ-003` lateral-movement relationships join rooted scenes only through immutable
 derivation lineage; lineage may place one relationship in several roots without merging

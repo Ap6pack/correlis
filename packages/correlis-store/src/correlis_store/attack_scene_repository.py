@@ -42,6 +42,8 @@ def _scene(row: AttackSceneRecord) -> ProjectedAttackScene:
         tuple(str(item) for item in row.uncertainty_json),
         row.created_at,
         row.updated_at,
+        row.withdrawn_at,
+        row.withdrawn_reason,
     )
 
 
@@ -84,6 +86,7 @@ class AttackSceneRepository:
         state: IncidentState | None = None,
         after_scene_id: str | None = None,
         limit: int = 100,
+        include_withdrawn: bool = True,
     ) -> tuple[ProjectedAttackScene, ...]:
         if not 1 <= limit <= 500:
             raise ValueError("limit must be between 1 and 500")
@@ -92,6 +95,7 @@ class AttackSceneRepository:
             tenant_id=tenant_id,
             state=state,
             after_scene_id=after_scene_id,
+            include_withdrawn=include_withdrawn,
             limit=limit,
         )
 
@@ -103,6 +107,7 @@ class AttackSceneRepository:
         state: IncidentState | None = None,
         after_scene_id: str | None = None,
         limit: int = 100,
+        include_withdrawn: bool = True,
     ) -> ProjectedAttackScenePage:
         if not 1 <= limit <= 500:
             raise ValueError("limit must be between 1 and 500")
@@ -111,6 +116,7 @@ class AttackSceneRepository:
             tenant_id=tenant_id,
             state=state,
             after_scene_id=after_scene_id,
+            include_withdrawn=include_withdrawn,
             limit=limit + 1,
         )
         has_more = len(rows) > limit
@@ -129,6 +135,7 @@ class AttackSceneRepository:
         state: IncidentState | None,
         after_scene_id: str | None,
         limit: int,
+        include_withdrawn: bool = True,
     ) -> tuple[ProjectedAttackScene, ...]:
         stmt = select(AttackSceneRecord).where(
             AttackSceneRecord.projection_version == projection_version,
@@ -138,6 +145,8 @@ class AttackSceneRepository:
             stmt = stmt.where(AttackSceneRecord.state == state.value)
         if after_scene_id is not None:
             stmt = stmt.where(AttackSceneRecord.scene_id > after_scene_id)
+        if not include_withdrawn:
+            stmt = stmt.where(AttackSceneRecord.withdrawn_at.is_(None))
         with self._session_scope() as session:
             return tuple(
                 _scene(row)

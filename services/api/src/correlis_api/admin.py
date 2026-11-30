@@ -16,10 +16,10 @@ from correlis_schema import EntityType, IncidentState, ProvenanceClass, Relation
 from correlis_store import (
     ATTACK_SCENE_PROJECTOR_NAME,
     BUILTIN_ATTACK_SCENE_POLICY_NAME,
-    BUILTIN_ATTACK_SCENE_POLICY_VERSION,
     BUILTIN_CORRELATION_RULESET_NAME,
     BUILTIN_CORRELATION_RULESET_VERSION,
     CORRELATION_PROJECTOR_NAME,
+    DEFAULT_ATTACK_SCENE_POLICY_VERSION,
     AttackSceneProjectionRepository,
     AttackSceneRepository,
     CollectorRepository,
@@ -262,7 +262,7 @@ def build_parser():
     x.add_argument("--relationship-projection-version", required=True)
     x.add_argument("--correlation-projection-version", required=True)
     x.add_argument("--policy-name", default=BUILTIN_ATTACK_SCENE_POLICY_NAME)
-    x.add_argument("--policy-version", default=BUILTIN_ATTACK_SCENE_POLICY_VERSION)
+    x.add_argument("--policy-version", default=DEFAULT_ATTACK_SCENE_POLICY_VERSION)
     for command in ("show", "policy"):
         x = asp.add_parser(command)
         x.add_argument("--version", required=True)

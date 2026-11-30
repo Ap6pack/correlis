@@ -62,7 +62,7 @@ The target architecture above is the destination, not the current deployment. To
   tenant-partitioned filesystem store; operators download them hash-verified, as attachments,
   with every access recorded.
 - **Not yet built:** object-storage backends and retention for evidence content, HTTP APIs for correlation and projector configuration, entity resolution,
-  pruning disputed edges from correlation and scenes, case/export integrations, the optional AI analyst service, and the
+  pruning disputed edges from the correlation projection, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 
 ## Core components
@@ -324,7 +324,8 @@ The evaluator is intentionally side-effect free and returns an immutable candida
 
 The reserved `attack-scene-projection` configuration pins an entity graph, relationship
 graph, correlation projection, and exact immutable policy. The built-in policy is
-`correlis-root-chain/1`: deterministic `COR-SEQ-001` `exploited` relationships are the
+`correlis-root-chain/1`, and `correlis-root-chain/2` (the default) adds review pruning
+described below. Both: deterministic `COR-SEQ-001` `exploited` relationships are the
 only automatic roots and supply deterministic root-based scene identities. Deterministic
 `COR-SEQ-002` and `COR-SEQ-003` relationships join via derivation-support lineage. A
 relationship may therefore belong to multiple rooted scenes, which are not automatically
@@ -429,9 +430,18 @@ relationship projection version and is unaffected by rebuilds. Provenance on the
 not rewritten; the analyst-confirmed and analyst-rejected provenance classes are expressed as
 this review status.
 
-Attack Scenes surface reviews as annotations rather than as changes to scene truth. For each
-scene, `get_scene_review_summaries` reads member relationship IDs from
-`attack_scene_relationships` and folds their reviews, reporting whether the scene is disputed
-and the review status of its root edge (encoded in the `correlis-root-chain` scene ID). Scene
-membership and state are unaffected, so the scene projector stays a pure function of the
-observation stream and the correlation graph.
+Attack Scenes surface reviews as annotations: for each scene, `get_scene_review_summaries`
+reads member relationship IDs from `attack_scene_relationships` and folds their reviews,
+reporting whether the scene is disputed and the review status of its root edge (encoded in the
+`correlis-root-chain` scene ID).
+
+Under policy v2 reviews also change scene truth, without giving up determinism. Review actions
+are observations in the same ingest sequence the scene projector consumes, so the planner reads
+only reviews ingested at or before the sequence it plans at (`disputed_relationships_as_of`).
+Derivations whose derived edge or any support edge is disputed are excluded; a root with no
+standing derivation yields a withdrawal instead of a plan. The handler deletes membership rows
+the plan no longer contains, records review-driven state changes with the review as trigger, and
+sets or clears `withdrawn_at`/`withdrawn_reason`. The projector therefore remains a pure function
+of the observation stream and the correlation graph, and a rebuild reproduces the incremental
+result. Correlation output is not pruned: a rule match stays a recorded fact, and scenes decide
+whether it still counts.

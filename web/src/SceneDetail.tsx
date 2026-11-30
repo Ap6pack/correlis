@@ -147,10 +147,18 @@ export function SceneDetail({
       <p>
         <span className={`badge state-${scene.state}`}>{label(scene.state)}</span>{" "}
         {review.disputed && <span className="badge disputed">disputed</span>}{" "}
+        {scene.withdrawn && <span className="badge withdrawn">withdrawn</span>}{" "}
         <span className="muted">
           {formatTime(scene.first_seen)} → {formatTime(scene.last_seen)}
         </span>
       </p>
+      {scene.withdrawn && (
+        <p role="note" className="notice withdrawn-note">
+          Withdrawn {formatTime(scene.withdrawn.withdrawn_at)}: {label(scene.withdrawn.reason_code)}. Analysts disputed
+          the relationships this scene rests on, so it is hidden from the scene list and shows its last membership. It
+          returns if those reviews change.
+        </p>
+      )}
       {scene.summary && <p>{scene.summary}</p>}
 
       <div className="panel">
