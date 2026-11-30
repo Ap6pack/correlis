@@ -495,6 +495,42 @@ class OperatorAuthEventRecord(Base):
     )
 
 
+class OperatorOidcIdentityRecord(Base):
+    __tablename__ = "operator_oidc_identities"
+
+    issuer: Mapped[str] = mapped_column(String(512), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(256), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("operators.operator_id"), nullable=False
+    )
+    linked_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_operator_oidc_identities_operator", "operator_id"),)
+
+
+class OperatorSessionRecord(Base):
+    __tablename__ = "operator_sessions"
+
+    session_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    operator_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("operators.operator_id"), nullable=False
+    )
+    token_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    secret_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    oidc_issuer: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    oidc_subject: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("ix_operator_sessions_operator", "operator_id"),
+        Index("ix_operator_sessions_expires_at", "expires_at"),
+    )
+
+
 class EntityRecord(Base):
     __tablename__ = "entities"
 

@@ -9,13 +9,16 @@ from sqlalchemy.orm import Session
 from .credential_security import (
     TokenParseError,
     parse_operator_token,
+    parse_session_token,
     validate_credential_pepper,
     verify_operator_credential_digest,
+    verify_session_digest,
 )
 from .models import (
     OperatorAuthEventRecord,
     OperatorCredentialRecord,
     OperatorRecord,
+    OperatorSessionRecord,
     OperatorTenantGrantRecord,
 )
 from .operators import (
@@ -165,6 +168,105 @@ class OperatorAuthenticator:
             AuthenticatedOperatorPrincipal(operator_id, operator.display_name, credential_id),
             OperatorAuthReasonCode.AUTHENTICATED,
         )
+
+    def authenticate_session(
+        self,
+        presented_token: str | None,
+        *,
+        request_id: str | None,
+        request_method: str,
+        request_path: str,
+    ) -> OperatorAuthenticationDecision:
+        """Authenticate a browser session token; the principal's credential ID is the session ID."""
+
+        ts = self.now()
+        operator_id: str | None = None
+        session_id: str | None = None
+
+        def finish(
+            reason: OperatorAuthReasonCode,
+            principal: AuthenticatedOperatorPrincipal | None = None,
+        ) -> OperatorAuthenticationDecision:
+            if principal is None:
+                self.session.rollback()
+            self._record(
+                occurred_at=ts,
+                kind=OperatorAuthEventKind.AUTHENTICATION,
+                outcome=OperatorAuthOutcome.SUCCESS if principal else OperatorAuthOutcome.REJECTED,
+                reason=reason,
+                operator_id=operator_id,
+                credential_id=session_id,
+                tenant_id=None,
+                required_role=None,
+                request_id=request_id,
+                request_method=request_method,
+                request_path=request_path,
+            )
+            self.session.commit()
+            return OperatorAuthenticationDecision(principal is not None, principal, reason)
+
+        if not presented_token:
+            return finish(OperatorAuthReasonCode.CREDENTIALS_MISSING)
+        try:
+            parsed = parse_session_token(presented_token)
+        except TokenParseError:
+            return finish(OperatorAuthReasonCode.SESSION_MALFORMED)
+        session_id = parsed.credential_id
+        record = self.session.get(OperatorSessionRecord, session_id)
+        if record is None:
+            return finish(OperatorAuthReasonCode.SESSION_NOT_FOUND)
+        operator_id = record.operator_id
+        if record.token_version != parsed.token_version or not verify_session_digest(
+            pepper=self.pepper,
+            session_id=session_id,
+            secret=parsed.secret,
+            expected_digest=record.secret_digest,
+            token_version=record.token_version,
+        ):
+            return finish(OperatorAuthReasonCode.SESSION_SECRET_MISMATCH)
+        if record.revoked_at is not None:
+            return finish(OperatorAuthReasonCode.SESSION_REVOKED)
+        if _aware(record.expires_at) <= ts:
+            return finish(OperatorAuthReasonCode.SESSION_EXPIRED)
+        operator = self.session.get(OperatorRecord, operator_id)
+        if operator is None:
+            return finish(OperatorAuthReasonCode.OPERATOR_NOT_FOUND)
+        if operator.status != OperatorStatus.ENABLED.value:
+            return finish(OperatorAuthReasonCode.OPERATOR_DISABLED)
+        record.last_seen_at = ts
+        operator.last_authenticated_at = ts
+        return finish(
+            OperatorAuthReasonCode.SESSION_AUTHENTICATED,
+            AuthenticatedOperatorPrincipal(operator_id, operator.display_name, session_id),
+        )
+
+    def record_login(
+        self,
+        reason: OperatorAuthReasonCode,
+        *,
+        operator_id: str | None,
+        session_id: str | None,
+        request_id: str | None,
+        request_method: str,
+        request_path: str,
+    ) -> None:
+        """Audit an OIDC login outcome; never stores tokens or identity claims."""
+
+        succeeded = reason == OperatorAuthReasonCode.OIDC_LOGIN_SUCCEEDED
+        self._record(
+            occurred_at=self.now(),
+            kind=OperatorAuthEventKind.AUTHENTICATION,
+            outcome=OperatorAuthOutcome.SUCCESS if succeeded else OperatorAuthOutcome.REJECTED,
+            reason=reason,
+            operator_id=operator_id,
+            credential_id=session_id,
+            tenant_id=None,
+            required_role=None,
+            request_id=request_id,
+            request_method=request_method,
+            request_path=request_path,
+        )
+        self.session.commit()
 
     def authorize_tenant(
         self,

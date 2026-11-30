@@ -53,7 +53,7 @@ The target architecture above is the destination, not the current deployment. To
   over tenant-scoped HTTP routes using bearer tokens, and analysts record actions
   that the scene projector applies (`contained`, `closed`) and review relationships
   (`confirmed`, `rejected`, `suppressed`).
-- **Not yet built:** raw evidence-content storage, browser sign-in for operators,
+- **Not yet built:** raw evidence-content storage, a web user interface,
   HTTP APIs for correlation and projector configuration, entity resolution,
   pruning disputed edges from correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
@@ -369,8 +369,16 @@ test walks the application's routes, cross-checked against the OpenAPI schema, a
 tenant route lacks the guard.
 
 The read-only Attack Scene routes (list, detail, lineage) mirror the admin CLI reads but omit
-global ingest sequence values, which are shared across tenants. Browser sessions (OIDC) are
-future work.
+global ingest sequence values, which are shared across tenants.
+
+Browser sign-in uses OpenID Connect (authorization code with PKCE). An ID token establishes
+identity only: the issuer and subject must already be linked to an enabled operator, so the
+provider can never create an operator or a grant. A successful sign-in issues a server-side
+session with the same opaque, HMAC-digested token design as API credentials, delivered in an
+HttpOnly cookie. Because cookies are ambient credentials, cookie-authenticated unsafe requests
+also require a per-session CSRF token derived from the server pepper; bearer requests do not.
+After authentication, sessions and bearer tokens reach exactly the same tenant guard, rate limit,
+and audit path.
 
 Analysts (`analyst` role or higher) record scene actions through
 `POST .../scenes/{scene_id}/actions`. The API never edits a scene. It validates the action

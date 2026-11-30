@@ -28,6 +28,7 @@ from correlis_store import (
     EntityRepository,
     OperatorRepository,
     OperatorRole,
+    OperatorSessionRepository,
     ProjectionRepository,
     ProjectionRunner,
     ProjectionWorker,
@@ -178,6 +179,21 @@ def build_parser():
     x = op.add_parser("grants")
     x.add_argument("--operator-id")
     x.add_argument("--tenant-id")
+    x = op.add_parser("link-oidc")
+    x.add_argument("--operator-id", required=True)
+    x.add_argument("--issuer", required=True)
+    x.add_argument("--subject", required=True)
+    x.add_argument("--linked-by")
+    x = op.add_parser("unlink-oidc")
+    x.add_argument("--issuer", required=True)
+    x.add_argument("--subject", required=True)
+    osx = sub.add_parser("operator-sessions").add_subparsers(dest="cmd", required=True)
+    x = osx.add_parser("list")
+    x.add_argument("--operator-id", required=True)
+    x = osx.add_parser("revoke")
+    x.add_argument("--session-id", required=True)
+    x = osx.add_parser("revoke-all")
+    x.add_argument("--operator-id", required=True)
     oc = sub.add_parser("operator-credentials").add_subparsers(dest="cmd", required=True)
     x = oc.add_parser("issue")
     x.add_argument("--operator-id", required=True)
@@ -393,6 +409,9 @@ def main(argv=None) -> int:
             out = {
                 "operator": operator,
                 "grants": operators.list_tenant_grants(operator_id=args.operator_id),
+                "oidc_identities": OperatorSessionRepository(sf).list_oidc_identities(
+                    args.operator_id
+                ),
             }
         elif args.group == "operators" and args.cmd == "enable":
             out = operators.enable_operator(args.operator_id)
@@ -407,6 +426,25 @@ def main(argv=None) -> int:
             )
         elif args.group == "operators" and args.cmd == "revoke-grant":
             out = operators.revoke_tenant_grant(args.operator_id, args.tenant_id)
+        elif args.group == "operators" and args.cmd == "link-oidc":
+            out = OperatorSessionRepository(sf).link_oidc_identity(
+                args.operator_id,
+                issuer=args.issuer,
+                subject=args.subject,
+                linked_by=args.linked_by or _default_granted_by(),
+            )
+        elif args.group == "operators" and args.cmd == "unlink-oidc":
+            out = OperatorSessionRepository(sf).unlink_oidc_identity(
+                issuer=args.issuer, subject=args.subject
+            )
+        elif args.group == "operator-sessions" and args.cmd == "list":
+            out = OperatorSessionRepository(sf).list_sessions(args.operator_id)
+        elif args.group == "operator-sessions" and args.cmd == "revoke":
+            out = OperatorSessionRepository(sf).revoke_session(args.session_id)
+        elif args.group == "operator-sessions" and args.cmd == "revoke-all":
+            out = {
+                "revoked": OperatorSessionRepository(sf).revoke_operator_sessions(args.operator_id)
+            }
         elif args.group == "operators" and args.cmd == "grants":
             out = operators.list_tenant_grants(
                 operator_id=args.operator_id, tenant_id=args.tenant_id
