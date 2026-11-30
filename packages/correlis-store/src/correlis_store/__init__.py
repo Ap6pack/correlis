@@ -289,6 +289,15 @@ from .scene_reviews import (
     scene_root_relationship_id,
     summarize_scene_reviews,
 )
+from .tenant_admin import (
+    GrantActor,
+    GrantEvent,
+    LastTenantAdministrator,
+    TenantAdministration,
+    TenantGrant,
+    TenantProjectorFailure,
+    TenantProjectorStatus,
+)
 from .tenant_changes import (
     ActionChange,
     ActionChangePage,
@@ -473,6 +482,13 @@ __all__ = [
     "SceneChange",
     "SceneChangeTracker",
     "TenantChangeFeed",
+    "GrantActor",
+    "GrantEvent",
+    "LastTenantAdministrator",
+    "TenantAdministration",
+    "TenantGrant",
+    "TenantProjectorFailure",
+    "TenantProjectorStatus",
     "InvalidOperatorCredentialExpiration",
     "OperatorAlreadyExists",
     "OperatorCredentialNotFound",

@@ -58,6 +58,7 @@ from .scenarios import ScenarioNotFoundError, ScenarioRepository
 from .scene import SceneBuilder, build_scene
 from .settings import Settings
 from .stream_connections import ObservationStreamConnectionLimiter
+from .tenant_admin import router as tenant_admin_router
 from .web_app import mount_web_app
 
 
@@ -272,6 +273,7 @@ def create_app(
     api.include_router(auth_router)
     api.include_router(evidence_router)
     api.include_router(operator_events_router)
+    api.include_router(tenant_admin_router)
     mount_web_app(api, resolved_settings.web_dir)
 
     @api.get("/health", response_model=LiveHealthResponse)

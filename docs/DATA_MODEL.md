@@ -208,7 +208,14 @@ authentication timestamp. An operator belongs to no tenant; tenant access comes 
 One role per `(operator_id, tenant_id)`: `viewer`, `analyst`, or `admin`, enforced by a check
 constraint. Roles are ordered, so a higher role satisfies a lower requirement. Rows record who
 granted the role and when. Revoking a grant deletes the row; the audit trail lives in
-`operator_auth_events`.
+`operator_auth_events` and, for changes made through the admin API, `operator_grant_events`.
+
+### `operator_grant_events`
+
+Append-only audit of grant changes made through the tenant admin API (migration
+`0016_operator_grant_events`): `event_id`, `tenant_id`, the target `operator_id`, `action`
+(`granted`, `role_changed`, or `revoked`), `from_role`, `to_role`, the acting operator and
+credential, the request ID, and `occurred_at`, indexed by tenant and time.
 
 ### `operator_credentials`
 

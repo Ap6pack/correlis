@@ -430,6 +430,31 @@ class OperatorRecord(Base):
     )
 
 
+class OperatorGrantEventRecord(Base):
+    """Immutable audit of tenant grant changes made through the admin API."""
+
+    __tablename__ = "operator_grant_events"
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    from_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    actor_operator_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_credential_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('granted', 'role_changed', 'revoked')",
+            name="ck_operator_grant_events_action",
+        ),
+        Index("ix_operator_grant_events_tenant_time", "tenant_id", "occurred_at"),
+    )
+
+
 class OperatorTenantGrantRecord(Base):
     __tablename__ = "operator_tenant_grants"
 

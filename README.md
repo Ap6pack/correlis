@@ -40,9 +40,9 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- HTTP APIs for correlation and projector configuration; these are available only
-  through the admin CLI. Entities, relationships, and Attack Scenes are readable over
-  HTTP by granted operators.
+- Changing projector or correlation configuration, pausing projectors, and retrying failures
+  over HTTP; these remain `correlis-admin` operations. Tenant administrators can read projector
+  status and manage their tenant's grants over HTTP (see Tenant administration).
 - Pruning disputed edges in the correlation projection itself: correlation rules still record
   matches that rely on a disputed edge; Attack Scenes (policy v2) discount them.
 - Production deployment guidance (TLS termination, secrets management, backups); the
@@ -367,6 +367,28 @@ Tenant-scoped operator routes live under `/api/v1/tenants/{tenant_id}/` and requ
 role for that tenant. A missing grant and an insufficient role both return the same `404` as a
 missing resource, so tenant IDs cannot be probed; the audit log records the real reason.
 Collector tokens are rejected on operator routes, and operator tokens on collector routes.
+
+### Tenant administration
+
+Operators with the `admin` role for a tenant manage it under
+`/api/v1/tenants/{tenant_id}/admin/`, and the web app shows them an **Admin** tab.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /projectors` | Every registered projector with its status, last processing time, correlation and scene configuration (ruleset, policy, and whether disputed relationships are pruned), this tenant's backlog of unprocessed observations (counted up to 10,000), and this tenant's active failures |
+| `GET /projector-failures?status=active\|resolved\|all` | This tenant's projector failures with their safe messages |
+| `GET /grants` | Operators with access to this tenant, their role, and status |
+| `PUT /grants/{operator_id}` with `{"role": "viewer\|analyst\|admin"}` | Grant an existing operator access or change its role; returns `granted`, `role_changed`, or `unchanged` |
+| `DELETE /grants/{operator_id}` | Revoke the operator's access to this tenant |
+| `GET /grant-events` | Audit of grant changes made here: who changed whose role, from what to what, when, and the request ID |
+
+Projectors are global, but these routes never return the global ingest sequence or another
+tenant's failures, which would reveal other tenants' activity. A change that would leave the
+tenant without an administrator held by an enabled operator returns `409
+last_tenant_administrator`; the check locks the tenant's admin grants, so two concurrent
+demotions cannot both succeed. Browser requests need the session's CSRF token like other unsafe
+requests. Creating operators, issuing credentials, linking sign-in identities, pausing or
+resuming projectors, and retrying failures remain global `correlis-admin` operations.
 
 ### Attack Scene HTTP API
 
