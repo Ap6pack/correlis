@@ -149,7 +149,11 @@ from .observation_sequence import (
     SequencedObservation,
 )
 from .observation_stream import ScopedObservationStreamPage
-from .operator_auth import OperatorAuthenticator, is_operator_principal_active
+from .operator_auth import (
+    OperatorAuthenticator,
+    is_operator_principal_active,
+    is_operator_tenant_access_active,
+)
 from .operator_repository import (
     InvalidOperatorCredentialExpiration,
     OperatorAlreadyExists,
@@ -280,6 +284,13 @@ from .scene_reviews import (
     get_scene_review_summaries,
     scene_root_relationship_id,
     summarize_scene_reviews,
+)
+from .tenant_changes import (
+    ActionChange,
+    ActionChangePage,
+    SceneChange,
+    SceneChangeTracker,
+    TenantChangeFeed,
 )
 
 __all__ = [
@@ -448,6 +459,12 @@ __all__ = [
     "scene_state_after",
     "OperatorAuthenticator",
     "is_operator_principal_active",
+    "is_operator_tenant_access_active",
+    "ActionChange",
+    "ActionChangePage",
+    "SceneChange",
+    "SceneChangeTracker",
+    "TenantChangeFeed",
     "InvalidOperatorCredentialExpiration",
     "OperatorAlreadyExists",
     "OperatorCredentialNotFound",

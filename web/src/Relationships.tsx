@@ -10,6 +10,7 @@ import {
 } from "./api";
 import { formatTime, label } from "./format";
 import { newIdempotencyKey } from "./idempotency";
+import { changed, useTenantEvents } from "./live";
 import { href } from "./router";
 
 const REVIEW_ACTIONS: { type: string; label: string; status: ReviewStatus }[] = [
@@ -128,23 +129,37 @@ export function RelationshipDetail({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const [l, h] = await Promise.all([
-        api.relationshipLineage(tenant, version, relationshipId),
-        api.relationshipActions(tenant, version, relationshipId),
-      ]);
-      setLineage(l);
-      setHistory(h);
-    } catch (err) {
-      setError(err instanceof ApiError && err.status === 404 ? "Relationship not found." : "Could not load the relationship.");
-    }
-  }, [tenant, version, relationshipId]);
+  const load = useCallback(
+    async (background = false) => {
+      if (!background) setError(null);
+      try {
+        const [l, h] = await Promise.all([
+          api.relationshipLineage(tenant, version, relationshipId),
+          api.relationshipActions(tenant, version, relationshipId),
+        ]);
+        setLineage((current) => (changed(current, l) ? l : current));
+        setHistory((current) => (changed(current, h) ? h : current));
+      } catch (err) {
+        if (background) return;
+        setError(err instanceof ApiError && err.status === 404 ? "Relationship not found." : "Could not load the relationship.");
+      }
+    },
+    [tenant, version, relationshipId],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Another analyst's review appears as soon as the server pushes it.
+  useTenantEvents(tenant, error === null, (e) => {
+    if (
+      e.type === "resync" ||
+      (e.type === "actions_recorded" &&
+        e.actions.some((a) => a.target_type === "relationship" && a.target_id === relationshipId))
+    )
+      void load(true);
+  });
 
   const review = async (type: string) => {
     setBusy(true);

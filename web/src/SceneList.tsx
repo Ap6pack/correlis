@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Scene } from "./api";
 import { formatTime, label } from "./format";
-import { changed, LiveIndicator, SCENE_LIST_REFRESH_MS, useLive, usePolling } from "./live";
+import { changed, LiveIndicator, SCENE_LIST_REFRESH_MS, useLive, useLiveRefresh } from "./live";
 import { href } from "./router";
 
 const STATES = ["", "observed", "confirmed", "contained", "closed"] as const;
@@ -54,13 +54,19 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
     }
   }, [tenant, version, state]);
 
-  usePolling(refresh, SCENE_LIST_REFRESH_MS, live && pages === 1 && error === null);
+  const stream = useLiveRefresh({
+    tenant,
+    refresh,
+    intervalMs: SCENE_LIST_REFRESH_MS,
+    enabled: live && pages === 1 && error === null,
+    relevant: (e) => e.type === "scenes_changed" && e.scenes.some((s) => s.projection_version === version),
+  });
 
   return (
     <section>
       <div className="toolbar">
         <h2>Attack Scenes · {tenant}</h2>
-        <LiveIndicator live={live} onToggle={setLive} updatedAt={updatedAt} failed={refreshFailed} />
+        <LiveIndicator live={live} onToggle={setLive} updatedAt={updatedAt} failed={refreshFailed} stream={stream} />
         <label>
           State{" "}
           <select value={state} onChange={(e) => setState(e.target.value)} aria-label="Filter by state">

@@ -25,6 +25,9 @@ class Settings:
     stream_auth_recheck_seconds: float = 30.0
     stream_max_connections: int = 32
     stream_max_connections_per_collector: int = 2
+    operator_stream_poll_seconds: float = 2.0
+    operator_stream_max_connections: int = 200
+    operator_stream_max_connections_per_operator: int = 6
     rate_limit_enabled: bool = True
     operator_rate_limit_per_minute: int = 600
     operator_rate_limit_burst: int = 120
@@ -84,6 +87,18 @@ class Settings:
         for name, minimum, maximum, label in (
             ("stream_scan_batch_size", 1, 500, "CORRELIS_STREAM_SCAN_BATCH_SIZE"),
             ("stream_max_connections", 1, 1000, "CORRELIS_STREAM_MAX_CONNECTIONS"),
+            (
+                "operator_stream_max_connections",
+                1,
+                10000,
+                "CORRELIS_OPERATOR_STREAM_MAX_CONNECTIONS",
+            ),
+            (
+                "operator_stream_max_connections_per_operator",
+                1,
+                100,
+                "CORRELIS_OPERATOR_STREAM_MAX_CONNECTIONS_PER_OPERATOR",
+            ),
         ):
             try:
                 value = int(getattr(self, name))
@@ -99,10 +114,13 @@ class Settings:
         if per_collector < 1 or per_collector > self.stream_max_connections:
             raise ValueError("CORRELIS_STREAM_MAX_CONNECTIONS_PER_COLLECTOR is invalid")
         object.__setattr__(self, "stream_max_connections_per_collector", per_collector)
+        if self.operator_stream_max_connections_per_operator > self.operator_stream_max_connections:
+            raise ValueError("CORRELIS_OPERATOR_STREAM_MAX_CONNECTIONS_PER_OPERATOR is invalid")
         for name, minimum, maximum, label in (
             ("stream_poll_interval_seconds", 0.05, 60.0, "CORRELIS_STREAM_POLL_INTERVAL_SECONDS"),
             ("stream_heartbeat_seconds", 5.0, 300.0, "CORRELIS_STREAM_HEARTBEAT_SECONDS"),
             ("stream_auth_recheck_seconds", 5.0, 3600.0, "CORRELIS_STREAM_AUTH_RECHECK_SECONDS"),
+            ("operator_stream_poll_seconds", 0.25, 60.0, "CORRELIS_OPERATOR_STREAM_POLL_SECONDS"),
         ):
             try:
                 value = float(getattr(self, name))
@@ -182,6 +200,13 @@ class Settings:
             stream_max_connections=os.getenv("CORRELIS_STREAM_MAX_CONNECTIONS", "32"),
             stream_max_connections_per_collector=os.getenv(
                 "CORRELIS_STREAM_MAX_CONNECTIONS_PER_COLLECTOR", "2"
+            ),
+            operator_stream_poll_seconds=os.getenv("CORRELIS_OPERATOR_STREAM_POLL_SECONDS", "2.0"),
+            operator_stream_max_connections=os.getenv(
+                "CORRELIS_OPERATOR_STREAM_MAX_CONNECTIONS", "200"
+            ),
+            operator_stream_max_connections_per_operator=os.getenv(
+                "CORRELIS_OPERATOR_STREAM_MAX_CONNECTIONS_PER_OPERATOR", "6"
             ),
             rate_limit_enabled=os.getenv("CORRELIS_RATE_LIMIT_ENABLED", "true"),
             operator_rate_limit_per_minute=os.getenv(

@@ -328,3 +328,39 @@ def is_operator_principal_active(
         return False
     operator = session.get(OperatorRecord, principal.operator_id)
     return operator is not None and operator.status == OperatorStatus.ENABLED.value
+
+
+def is_operator_tenant_access_active(
+    session: Session,
+    principal: AuthenticatedOperatorPrincipal,
+    tenant_id: str,
+    minimum_role: OperatorRole,
+    *,
+    browser_session: bool,
+    now: datetime | None = None,
+) -> bool:
+    """Recheck, for a long-lived request, that the credential and tenant grant still hold.
+
+    ``browser_session`` selects whether ``principal.credential_id`` names a browser
+    session or an API credential.
+    """
+
+    ts = now or _utcnow()
+    if browser_session:
+        record = session.get(OperatorSessionRecord, principal.credential_id)
+        if (
+            record is None
+            or record.operator_id != principal.operator_id
+            or record.revoked_at is not None
+            or _aware(record.expires_at) <= ts
+        ):
+            return False
+        operator = session.get(OperatorRecord, principal.operator_id)
+        if operator is None or operator.status != OperatorStatus.ENABLED.value:
+            return False
+    elif not is_operator_principal_active(session, principal, now=ts):
+        return False
+    grant = session.get(
+        OperatorTenantGrantRecord, {"operator_id": principal.operator_id, "tenant_id": tenant_id}
+    )
+    return grant is not None and OperatorRole(grant.role).satisfies(minimum_role)

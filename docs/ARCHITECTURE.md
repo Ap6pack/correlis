@@ -56,11 +56,12 @@ The target architecture above is the destination, not the current deployment. To
 - **Web app:** an initial React and TypeScript investigation app (`web/`) served at `/app`
   covers sign-in, scene lists and detail with an attack graph and timeline, review
   annotations, scene actions, relationship and entity exploration, and relationship review.
+- **Server push:** a per-tenant server-sent event stream notifies the web app of Attack Scene
+  updates and analyst actions so views refetch immediately; polling remains as a fallback.
 - **Evidence content:** collectors upload raw evidence bytes addressed by SHA-256 into a
   tenant-partitioned filesystem store; operators download them hash-verified, as attachments,
   with every access recorded.
-- **Not yet built:** object-storage backends and retention for evidence content, server push to the web app (it polls),
-  HTTP APIs for correlation and projector configuration, entity resolution,
+- **Not yet built:** object-storage backends and retention for evidence content, HTTP APIs for correlation and projector configuration, entity resolution,
   pruning disputed edges from correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 
