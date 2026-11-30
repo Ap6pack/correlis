@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Role, type SceneAction, type SceneLineage, type SceneState } from "./api";
 import { formatTime, label } from "./format";
 import { newIdempotencyKey } from "./idempotency";
-import { changed, LiveIndicator, SCENE_DETAIL_REFRESH_MS, useLive, usePolling } from "./live";
+import { changed, LiveIndicator, SCENE_DETAIL_REFRESH_MS, type TenantEvent, useLive, useLiveRefresh } from "./live";
 import { href } from "./router";
 import { SceneGraph } from "./SceneGraph";
 import { SceneTimeline } from "./SceneTimeline";
@@ -98,7 +98,23 @@ export function SceneDetail({
     void load();
   }, [load]);
 
-  usePolling(() => load(true), SCENE_DETAIL_REFRESH_MS, live && error === null);
+  const background = useCallback(() => load(true), [load]);
+  const memberIds = new Set(lineage?.relationships.map((r) => r.relationship_id) ?? []);
+  const relevant = (e: TenantEvent) =>
+    (e.type === "scenes_changed" && e.scenes.some((s) => s.scene_id === sceneId && s.projection_version === version)) ||
+    (e.type === "actions_recorded" &&
+      e.actions.some(
+        (a) =>
+          (a.target_type === "attack_scene" && a.target_id === sceneId) ||
+          (a.target_type === "relationship" && memberIds.has(a.target_id)),
+      ));
+  const stream = useLiveRefresh({
+    tenant,
+    refresh: background,
+    intervalMs: SCENE_DETAIL_REFRESH_MS,
+    enabled: live && error === null,
+    relevant,
+  });
 
   const record = async (type: string, reason: string) => {
     setNotice(null);
@@ -125,7 +141,7 @@ export function SceneDetail({
     <section>
       <div className="toolbar">
         <a href={href({ name: "scenes", tenant })}>← All scenes</a>
-        <LiveIndicator live={live} onToggle={setLive} updatedAt={updatedAt} failed={refreshFailed} />
+        <LiveIndicator live={live} onToggle={setLive} updatedAt={updatedAt} failed={refreshFailed} stream={stream} />
       </div>
       <h2>{scene.title}</h2>
       <p>

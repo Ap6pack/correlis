@@ -40,7 +40,6 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- Server push for the web app; live views poll the API (see below).
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
@@ -204,13 +203,44 @@ make web-dev                          # Vite dev server on :5173, proxying /api 
 make web-test                         # typecheck and component tests
 ```
 
-Scene detail refreshes every 10 seconds and the scene list every 15 seconds while it shows a
-single page, so state changes from the projector worker and other analysts appear without
-reloading. Polling pauses while the tab is hidden and refreshes as soon as it is visible again. A
-**Live** toggle, remembered per browser, turns it off. Refreshes never overlap, replace data only
+Views stay current without reloading. The scene list, scene detail, and relationship detail
+subscribe to the tenant's event stream (below) and refetch as soon as the server reports a
+relevant change: a scene the projector updated, or an analyst action on the scene, one of its
+relationships, or the relationship shown. The **Live** indicator shows `push` while the stream is
+connected. Without it (a refused or failed stream, or a browser without `EventSource`), views fall
+back to polling every 10 seconds (scene detail) or 15 seconds (scene list), and the stream is
+retried after 30 seconds; while it is connected they still poll once a minute as a safety net.
+Polling pauses while the tab is hidden and refreshes as soon as it is visible again. The **Live**
+toggle, remembered per browser, turns all of this off. Refreshes never overlap, replace data only
 when it changed, and keep an analyst's unsaved reason. A failed background refresh keeps the
-current view and shows that it is retrying. Each refresh is an ordinary authenticated request,
-well within the default operator rate limit.
+current view and shows that it is retrying.
+
+### Operator event stream
+
+`GET /api/v1/tenants/{tenant_id}/events` (any tenant grant; session cookie or bearer token) is a
+server-sent event stream of change *notifications*. It carries identifiers only; clients refetch
+through the normal authorized read APIs.
+
+| Event | Data |
+| --- | --- |
+| `ready` | `request_id`, `tenant_id`; sent on every (re)connect, after which clients refetch once |
+| `scenes_changed` | `scenes`: `projection_version`, `scene_id`, `state` for each Attack Scene the projector updated |
+| `actions_recorded` | `actions`: `target_type` (`attack_scene` or `relationship`), `target_id`, `action_type` |
+| `resync` | Too much changed to list; refetch everything shown |
+| `stream_closed` | `code` is `stream_lifetime_reached` (reconnect) or `operator_access_inactive` |
+| `stream_error` | The server could not read changes; retry later |
+
+The server checks for changes every `CORRELIS_OPERATOR_STREAM_POLL_SECONDS` (default 2), sends a
+keepalive comment when quiet, rechecks the credential or session and the tenant grant every
+`CORRELIS_STREAM_AUTH_RECHECK_SECONDS`, and ends each stream after 30 minutes so the browser
+reconnects through full authentication. There is no replay cursor: a reconnect starts with
+`ready`. Streams are limited to `CORRELIS_OPERATOR_STREAM_MAX_CONNECTIONS` (default 200) in total
+and `CORRELIS_OPERATOR_STREAM_MAX_CONNECTIONS_PER_OPERATOR` (default 6) per operator across
+tenants; beyond that the request gets `429` with `Retry-After`. Scene changes are found by the
+projector's `updated_at` stamps, re-read over a 30-second overlap window and de-duplicated, so a
+late-committing projector transaction is still reported; analyst actions are found by ingest
+sequence. Each API process polls the database itself, so several processes need no shared
+broker.
 
 Responses under `/app` carry a strict Content-Security-Policy (`default-src 'self'`, no inline
 scripts or styles, `frame-ancestors 'none'`) plus `nosniff`, `no-referrer`, and `DENY` framing

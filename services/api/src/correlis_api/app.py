@@ -48,6 +48,8 @@ from .health import (
 from .ingestion import router as ingestion_router
 from .observation_queries import router as observation_queries_router
 from .observation_stream import router as observation_stream_router
+from .operator_events import install_operator_event_limiter
+from .operator_events import router as operator_events_router
 from .operators import router as operators_router
 from .rate_limit import install_rate_limiters
 from .relationships import router as relationships_router
@@ -137,6 +139,7 @@ def create_app(
         install_rate_limiters(application.state, resolved_settings)
         install_oidc(application.state, resolved_settings)
         install_evidence_store(application.state, resolved_settings)
+        install_operator_event_limiter(application.state, resolved_settings)
 
         if injected_engine is not None:
             application.state.database_engine = injected_engine
@@ -183,6 +186,7 @@ def create_app(
     install_rate_limiters(api.state, resolved_settings)
     install_oidc(api.state, resolved_settings)
     install_evidence_store(api.state, resolved_settings)
+    install_operator_event_limiter(api.state, resolved_settings)
     api.add_middleware(
         IngestionBodyLimitMiddleware, max_body_bytes=resolved_settings.ingest_max_body_bytes
     )
@@ -267,6 +271,7 @@ def create_app(
     api.include_router(entities_router)
     api.include_router(auth_router)
     api.include_router(evidence_router)
+    api.include_router(operator_events_router)
     mount_web_app(api, resolved_settings.web_dir)
 
     @api.get("/health", response_model=LiveHealthResponse)
