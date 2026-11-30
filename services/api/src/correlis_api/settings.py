@@ -37,6 +37,7 @@ class Settings:
     oidc_scopes: str = "openid"
     session_lifetime_minutes: int = 720
     session_cookie_secure: bool = True
+    web_dir: Path | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -187,6 +188,7 @@ class Settings:
             oidc_scopes=os.getenv("CORRELIS_OIDC_SCOPES", "openid"),
             session_lifetime_minutes=os.getenv("CORRELIS_SESSION_LIFETIME_MINUTES", "720"),
             session_cookie_secure=os.getenv("CORRELIS_SESSION_COOKIE_SECURE", "true"),
+            web_dir=Path(os.getenv("CORRELIS_WEB_DIR", "./web/dist")),
         )
 
     @property

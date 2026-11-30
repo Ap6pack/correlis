@@ -9,13 +9,26 @@
 #   docker run --rm ... correlis alembic upgrade head
 
 ARG PYTHON_IMAGE=python:3.13-slim
+ARG NODE_IMAGE=node:22-slim
+
+# Investigation web app: built here, served by the API at /app. Node is not in
+# the runtime image.
+FROM ${NODE_IMAGE} AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=secret,id=pip_ca,required=false \
+    if [ -f /run/secrets/pip_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/pip_ca; fi \
+    && npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
 
 FROM ${PYTHON_IMAGE} AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 WORKDIR /src
 COPY packages/ packages/
 COPY services/api/ services/api/
-# Behind a TLS-intercepting proxy, pass its CA bundle as an optional build secret:
+# Behind a TLS-intercepting proxy, pass its CA bundle as an optional build secret
+# (used for both pip and npm):
 #   docker build --secret id=pip_ca,src=/path/to/ca-bundle.crt -t correlis .
 # The secret is mounted only for this step and is not stored in any image layer.
 RUN --mount=type=secret,id=pip_ca,required=false \
@@ -37,7 +50,8 @@ ENV PATH=/opt/correlis/bin:$PATH \
     CORRELIS_HOST=0.0.0.0 \
     CORRELIS_PORT=8080 \
     CORRELIS_SCENARIO_DIR=/app/scenarios \
-    CORRELIS_ALEMBIC_CONFIG=/app/alembic.ini
+    CORRELIS_ALEMBIC_CONFIG=/app/alembic.ini \
+    CORRELIS_WEB_DIR=/app/web
 RUN groupadd --system --gid 10001 correlis \
     && useradd --system --uid 10001 --gid correlis --home-dir /app --shell /usr/sbin/nologin correlis
 COPY --from=build /opt/correlis /opt/correlis
@@ -45,6 +59,7 @@ WORKDIR /app
 COPY --chown=root:root alembic.ini ./
 COPY --chown=root:root migrations/ migrations/
 COPY --chown=root:root scenarios/ scenarios/
+COPY --from=web --chown=root:root /web/dist/ web/
 USER correlis:correlis
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=6 \

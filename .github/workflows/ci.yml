@@ -101,6 +101,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   container:
     runs-on: ubuntu-latest
     steps:
@@ -118,3 +135,4 @@ jobs:
           docker run --rm correlis:ci correlis-admin worker run --help > /dev/null
           docker run --rm correlis:ci alembic --help > /dev/null
           docker run --rm correlis:ci python -c "import correlis_api.app"
+          docker run --rm correlis:ci test -f /app/web/index.html
