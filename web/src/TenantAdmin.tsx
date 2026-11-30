@@ -8,6 +8,7 @@ import {
   type Role,
   type TenantGrant,
 } from "./api";
+import { CollectorAdmin } from "./CollectorAdmin";
 import { formatTime, label } from "./format";
 
 const ROLES: Role[] = ["viewer", "analyst", "admin"];
@@ -206,6 +207,8 @@ export function TenantAdmin({ tenant, currentOperatorId }: { tenant: string; cur
           </>
         )}
       </div>
+
+      <CollectorAdmin tenant={tenant} />
 
       <div className="panel">
         <h3>Access</h3>

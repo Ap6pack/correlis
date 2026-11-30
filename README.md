@@ -386,14 +386,21 @@ Operators with the `admin` role for a tenant manage it under
 | `PUT /grants/{operator_id}` with `{"role": "viewer\|analyst\|admin"}` | Grant an existing operator access or change its role; returns `granted`, `role_changed`, or `unchanged` |
 | `DELETE /grants/{operator_id}` | Revoke the operator's access to this tenant |
 | `GET /grant-events` | Audit of grant changes made here: who changed whose role, from what to what, when, and the request ID |
+| `GET /collectors` | The tenant's collectors: status, last sign-in, the latest event time from the collector's source, rejected sign-ins in the last 24 hours, and each credential's state (`active`, `expired`, `revoked`) and last use. Secrets and digests are never returned |
+| `POST /collectors/{collector_id}/credentials/{credential_id}/revoke` | Revoke one credential at once (`changed` or `unchanged`) |
+| `POST /collectors/{collector_id}/disable`, `/enable` | Stop every credential of a collector from signing in, or allow it again |
+| `GET /collector-events` | Audit of collector changes made here |
 
 Projectors are global, but these routes never return the global ingest sequence or another
 tenant's failures, which would reveal other tenants' activity. A change that would leave the
 tenant without an administrator held by an enabled operator returns `409
 last_tenant_administrator`; the check locks the tenant's admin grants, so two concurrent
 demotions cannot both succeed. Browser requests need the session's CSRF token like other unsafe
-requests. Creating operators, issuing credentials, linking sign-in identities, pausing or
-resuming projectors, and retrying failures remain global `correlis-admin` operations.
+requests. Revoking or disabling takes effect on the collector's next request; an open
+observation stream closes at its next authentication recheck. Creating operators and
+collectors, issuing operator or collector credentials (the token is shown once, by the CLI),
+linking sign-in identities, pausing or resuming projectors, and retrying failures remain
+`correlis-admin` operations.
 
 ### Attack Scene HTTP API
 

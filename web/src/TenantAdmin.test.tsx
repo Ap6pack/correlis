@@ -8,6 +8,8 @@ type Call = { url: string; method: string; headers: Record<string, string>; body
 let calls: Call[];
 let role: "admin" | "analyst";
 let grants: { operator_id: string; role: string }[];
+let credState = "active";
+let collectorStatus = "enabled";
 
 const grant = (operator_id: string, r: string) => ({
   operator_id,
@@ -22,6 +24,8 @@ const grant = (operator_id: string, r: string) => ({
 beforeEach(() => {
   calls = [];
   role = "admin";
+  credState = "active";
+  collectorStatus = "enabled";
   grants = [
     { operator_id: "ada", role: "admin" },
     { operator_id: "vic", role: "viewer" },
@@ -57,6 +61,27 @@ beforeEach(() => {
       if (url === `${ADMIN}/grants`) return json(200, { items: grants.map((g) => grant(g.operator_id, g.role)) });
       if (url === `${ADMIN}/grant-events`)
         return json(200, { items: [{ event_id: "e1", operator_id: "vic", action: "granted", from_role: null, to_role: "viewer", actor_operator_id: "ada", request_id: "r", occurred_at: "2026-07-18T14:00:00Z" }] });
+      if (url === `${ADMIN}/collectors`)
+        return json(200, {
+          items: [{
+            collector_id: "ids", name: "IDS sensor", source: "suricata", status: collectorStatus,
+            created_at: "", disabled_at: null, last_authenticated_at: "2026-07-18T14:09:00Z",
+            latest_event_time: "2026-07-18T14:08:00Z", auth_failures_24h: 2,
+            credentials: [
+              { credential_id: "cred-1", name: "primary", state: credState, created_at: "", expires_at: null, revoked_at: null, last_used_at: "2026-07-18T14:09:00Z" },
+              { credential_id: "cred-0", name: "old", state: "revoked", created_at: "", expires_at: null, revoked_at: "", last_used_at: null },
+            ],
+          }],
+        });
+      if (url === `${ADMIN}/collector-events`) return json(200, { items: [] });
+      if (method === "POST" && url === `${ADMIN}/collectors/ids/credentials/cred-1/revoke`) {
+        credState = "revoked";
+        return json(200, { change: "changed" });
+      }
+      if (method === "POST" && url === `${ADMIN}/collectors/ids/disable`) {
+        collectorStatus = "disabled";
+        return json(200, { change: "changed" });
+      }
       if (method === "PUT" && url === `${ADMIN}/grants/ada`)
         return json(409, { detail: { code: "last_tenant_administrator", message: "The tenant must keep at least one enabled administrator." } });
       if (method === "PUT" && url.startsWith(`${ADMIN}/grants/`)) {
@@ -122,5 +147,24 @@ describe("tenant administration", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("requires the admin role");
     expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
     expect(calls.some((c) => c.url.startsWith(ADMIN))).toBe(false);
+  });
+
+  it("revokes collector credentials and disables collectors after confirmation", async () => {
+    render(<App />);
+    const card = await screen.findByTestId("collector-ids");
+    expect(card.textContent).toContain("2 failed sign-ins in 24 h");
+    expect(within(card).getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+    await userEvent.click(within(card).getByRole("button", { name: "Revoke" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await userEvent.click(within(card).getByRole("button", { name: "Confirm revoke" }));
+    expect((await screen.findByText("Revoked credential primary of ids.")).getAttribute("role")).toBe("status");
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.headers["X-CSRF-Token"]).toBe("csrf-1");
+    expect(within(screen.getByTestId("collector-ids")).queryByRole("button", { name: "Revoke" })).toBeNull();
+
+    await userEvent.click(within(screen.getByTestId("collector-ids")).getByRole("button", { name: "Disable collector" }));
+    await userEvent.click(within(screen.getByTestId("collector-ids")).getByRole("button", { name: "Confirm disable" }));
+    await screen.findByText("Disabled ids; none of its credentials can sign in.");
+    expect(within(screen.getByTestId("collector-ids")).getByRole("button", { name: "Enable collector" })).toBeTruthy();
   });
 });

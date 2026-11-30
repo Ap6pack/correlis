@@ -430,6 +430,30 @@ class OperatorRecord(Base):
     )
 
 
+class CollectorAdminEventRecord(Base):
+    """Immutable audit of collector changes made through the tenant admin API."""
+
+    __tablename__ = "collector_admin_events"
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    collector_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    credential_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_operator_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_credential_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('credential_revoked', 'collector_disabled', 'collector_enabled')",
+            name="ck_collector_admin_events_action",
+        ),
+        Index("ix_collector_admin_events_tenant_time", "tenant_id", "occurred_at"),
+    )
+
+
 class OperatorGrantEventRecord(Base):
     """Immutable audit of tenant grant changes made through the admin API."""
 
