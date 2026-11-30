@@ -51,9 +51,11 @@ ENV PATH=/opt/correlis/bin:$PATH \
     CORRELIS_PORT=8080 \
     CORRELIS_SCENARIO_DIR=/app/scenarios \
     CORRELIS_ALEMBIC_CONFIG=/app/alembic.ini \
-    CORRELIS_WEB_DIR=/app/web
+    CORRELIS_WEB_DIR=/app/web \
+    CORRELIS_EVIDENCE_DIR=/var/lib/correlis/evidence
 RUN groupadd --system --gid 10001 correlis \
-    && useradd --system --uid 10001 --gid correlis --home-dir /app --shell /usr/sbin/nologin correlis
+    && useradd --system --uid 10001 --gid correlis --home-dir /app --shell /usr/sbin/nologin correlis \
+    && install -d -o correlis -g correlis -m 0750 /var/lib/correlis/evidence
 COPY --from=build /opt/correlis /opt/correlis
 WORKDIR /app
 COPY --chown=root:root alembic.ini ./
@@ -61,6 +63,7 @@ COPY --chown=root:root migrations/ migrations/
 COPY --chown=root:root scenarios/ scenarios/
 COPY --from=web --chown=root:root /web/dist/ web/
 USER correlis:correlis
+VOLUME ["/var/lib/correlis/evidence"]
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=6 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('CORRELIS_PORT', '8080')}/health/live\", timeout=4)"]

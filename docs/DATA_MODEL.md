@@ -73,6 +73,10 @@ content hash. Evidence may be:
 Evidence references are locators, not permission bypasses. The API must still
 authorize access to the referenced material.
 
+Raw content, when a collector uploads it, is addressed by the reference's SHA-256 within the
+tenant. The reference stays the source of truth: content is optional, and any number of
+references with the same hash in one tenant share one stored copy.
+
 ## Relationship
 
 A relationship connects two entities and carries:
@@ -168,7 +172,11 @@ The incident has a final disposition and required evidence retention metadata.
 
 `evidence_refs` stores immutable `EvidenceRef` metadata, including source, locator, content SHA-256, collection time, complete canonical evidence-reference JSON, and a deterministic SHA-256 hash of that reference metadata. Identical tenant-qualified evidence references may be shared by multiple observations, but a different payload for the same evidence ID is an immutable-record conflict. The locator is not treated as integrity proof; evidence bytes are not stored in this table.
 
-`observation_evidence` links observations to evidence references using tenant-qualified composite keys and foreign keys. Future immutable evidence-content storage is separate from these evidence-reference metadata rows.
+`observation_evidence` links observations to evidence references using tenant-qualified composite keys and foreign keys. Immutable evidence-content storage is separate from these evidence-reference metadata rows.
+
+`evidence_contents` (migration `0014_evidence_content`) has one row per stored content blob, keyed by `(tenant_id, sha256)`, with `size_bytes` (non-negative), normalized `media_type`, the uploading `collector_id`, and `stored_at`. The bytes live in the evidence content store, not the database. Rows are written once and never updated.
+
+`evidence_content_access_events` records each operator download: `event_id`, `tenant_id`, `evidence_id`, `sha256`, `operator_id`, `credential_id`, `request_id`, and `accessed_at`, indexed by tenant and time and by tenant and evidence ID.
 
 ## Collector authentication tables
 

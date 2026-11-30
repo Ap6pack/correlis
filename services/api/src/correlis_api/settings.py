@@ -38,6 +38,8 @@ class Settings:
     session_lifetime_minutes: int = 720
     session_cookie_secure: bool = True
     web_dir: Path | None = None
+    evidence_dir: Path | None = None
+    evidence_max_bytes: int = 10 * 1024 * 1024
 
     def __post_init__(self) -> None:
         try:
@@ -123,6 +125,15 @@ class Settings:
         if not 5 <= lifetime <= 43_200:
             raise ValueError("CORRELIS_SESSION_LIFETIME_MINUTES must be from 5 through 43200")
         object.__setattr__(self, "session_lifetime_minutes", lifetime)
+        try:
+            evidence_max = int(self.evidence_max_bytes)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("CORRELIS_EVIDENCE_MAX_BYTES is invalid") from exc
+        if not 1 <= evidence_max <= 1024 * 1024 * 1024:
+            raise ValueError("CORRELIS_EVIDENCE_MAX_BYTES must be from 1 through 1073741824")
+        object.__setattr__(self, "evidence_max_bytes", evidence_max)
+        if self.evidence_dir is not None:
+            object.__setattr__(self, "evidence_dir", Path(self.evidence_dir))
         oidc = {
             "CORRELIS_OIDC_ISSUER": self.oidc_issuer,
             "CORRELIS_OIDC_CLIENT_ID": self.oidc_client_id,
@@ -189,6 +200,8 @@ class Settings:
             session_lifetime_minutes=os.getenv("CORRELIS_SESSION_LIFETIME_MINUTES", "720"),
             session_cookie_secure=os.getenv("CORRELIS_SESSION_COOKIE_SECURE", "true"),
             web_dir=Path(os.getenv("CORRELIS_WEB_DIR", "./web/dist")),
+            evidence_dir=os.getenv("CORRELIS_EVIDENCE_DIR") or None,
+            evidence_max_bytes=os.getenv("CORRELIS_EVIDENCE_MAX_BYTES", str(10 * 1024 * 1024)),
         )
 
     @property

@@ -238,3 +238,4 @@ uv.lock.local
 
 
 correlis-postgres-data/
+.data/

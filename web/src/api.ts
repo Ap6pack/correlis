@@ -178,6 +178,18 @@ export interface EntityLineage {
   truncated: { observations: boolean; evidence: boolean; identity_claims: boolean };
 }
 
+export interface EvidenceDetail {
+  tenant_id: string;
+  evidence_id: string;
+  type: string;
+  source: string;
+  locator: string;
+  sha256: string;
+  collected_at: string;
+  metadata: Record<string, unknown>;
+  content: { available: boolean; size_bytes: number | null; media_type: string | null; stored_at: string | null };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -279,6 +291,13 @@ export const api = {
   },
   entityLineage: (tenant: string, version: string, id: string) =>
     request<EntityLineage>(`${entitiesBase(tenant, version)}/${encodeURIComponent(id)}/lineage`),
+  evidence: (tenant: string, id: string) => request<EvidenceDetail>(evidenceUrl(tenant, id)),
 };
+
+export const evidenceUrl = (tenant: string, id: string) =>
+  `/api/v1/tenants/${encodeURIComponent(tenant)}/evidence/${encodeURIComponent(id)}`;
+
+/** Download URL; the API always serves an attachment, never inline content. */
+export const evidenceContentUrl = (tenant: string, id: string) => `${evidenceUrl(tenant, id)}/content`;
 
 export const signInUrl = (next = "/app/") => `/auth/login?next=${encodeURIComponent(next)}`;

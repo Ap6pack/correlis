@@ -25,6 +25,8 @@ authenticated collector ingestion to durable Attack Scenes:
 - Authenticated single and batch observation ingestion into an immutable
   PostgreSQL observation and evidence-reference store.
 - Collector-scoped observation readback and a resumable server-sent-event stream.
+- Content-addressed raw evidence storage: collectors upload the bytes an evidence
+  reference names, and operators download them hash-verified and audited.
 - A durable global ingest sequence with versioned projector checkpoints and
   poison-observation failure handling.
 - Persistent entity and observed-relationship projections with full lineage.
@@ -192,6 +194,9 @@ includes it. It currently provides:
   relationships, and the review history. Analysts can confirm, reject, or suppress there.
 - Entity pages with attributes, identity claims, and contributing observations, linked from scenes
   and relationships.
+- Evidence pages, linked from relationship detail, with the reference metadata (type, source,
+  locator, collection time, SHA-256) and, when the collector uploaded it, a download of the raw
+  content.
 
 ```bash
 make web-install && make web-build   # then `make run` and open http://localhost:8080/app/
@@ -544,6 +549,44 @@ curl \
 Observation listing supports filters for event-time bounds, event class, severity, sensor ID, and an optional source parameter that must match the authenticated collector source. Pagination uses stable keyset ordering by `(event_time, observation_id)` rather than offsets, so observations sharing an event timestamp are not skipped or duplicated. Cursors are opaque continuation state and must be reused with the same filters.
 
 Evidence is visible only through an associated observation that is visible to the collector. The evidence endpoint returns canonical evidence-reference metadata, not raw evidence bytes, and it does not fetch evidence locators. Tenant-wide analyst queries and durable processing-order cursors are future work requiring user authorization and will not use this event-time cursor.
+
+## Raw evidence content
+
+An evidence reference names its source material by SHA-256. When `CORRELIS_EVIDENCE_DIR` is
+set, collectors can upload those bytes and operators can download them. Without it, uploads
+return `503 evidence_storage_not_configured` and evidence pages say no content is available.
+
+```bash
+curl -X PUT \
+  -H "Authorization: Bearer $CORRELIS_COLLECTOR_TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @event.json \
+  "http://localhost:8080/api/v1/evidence-content/$(sha256sum event.json | cut -d' ' -f1)"
+```
+
+- Content is stored per tenant, addressed by its hash. The body streams to a temporary file
+  while it is hashed; bytes that do not match the SHA-256 in the path are rejected with `422`,
+  and bodies over `CORRELIS_EVIDENCE_MAX_BYTES` (default 10 MiB) with `413`. A new upload returns
+  `201 created`; identical content already stored returns `200 existing`. Stored files are
+  read-only and never overwritten.
+- Uploading does not require the evidence reference to exist yet, and content uploaded by one
+  tenant never satisfies another tenant's reference.
+- Operators with any grant on the tenant read
+  `GET /api/v1/tenants/{tenant_id}/evidence/{evidence_id}` for reference metadata plus content
+  availability, size, media type, and storage time.
+- `GET /api/v1/tenants/{tenant_id}/evidence/{evidence_id}/content` re-verifies the hash before
+  sending anything. Raw evidence is untrusted, so it is always an `application/octet-stream`
+  attachment with `nosniff`, a sandboxing Content-Security-Policy, and `no-store`; the
+  `X-Correlis-Evidence-SHA256` header carries the verified hash. Stored bytes that no longer
+  match their hash are never served: the request fails with `500
+  evidence_content_integrity_failure` and an error is logged.
+- Every successful download is recorded in `evidence_content_access_events` with the operator,
+  credential, evidence ID, hash, and request ID.
+
+`make demo` uploads each scenario event line as the content of its evidence reference when
+storage is configured. The Compose `api` service stores content in the `correlis-evidence`
+volume. Storage is a local filesystem; use one API process or a shared volume, and back it up
+with the database.
 
 ## Durable processing order
 

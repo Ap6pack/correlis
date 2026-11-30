@@ -3,6 +3,7 @@ import { api, ApiError, signInUrl, type Me } from "./api";
 import { href, useRoute } from "./router";
 import { SceneDetail } from "./SceneDetail";
 import { EntityDetail } from "./EntityDetail";
+import { EvidenceDetail } from "./EvidenceDetail";
 import { RelationshipDetail, RelationshipList } from "./Relationships";
 import { SceneList } from "./SceneList";
 import { TenantNav } from "./TenantNav";
@@ -67,6 +68,8 @@ export function App() {
         role={role(route.tenant)}
       />
     );
+  } else if (route.name === "evidence") {
+    content = <EvidenceDetail tenant={route.tenant} evidenceId={route.evidenceId} />;
   } else if (route.name === "entity") {
     content = <EntityDetail tenant={route.tenant} version={PROJECTION_VERSION} entityId={route.entityId} />;
   } else if (me.tenants.length === 0) {

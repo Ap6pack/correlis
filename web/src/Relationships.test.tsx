@@ -151,6 +151,7 @@ describe("relationship and entity views", () => {
     const support = await screen.findByRole("link", { name: SUPPORT });
     expect(support.getAttribute("href")).toBe(`#/t/demo/r/${SUPPORT}`);
     expect(screen.getByText("exploit against known vulnerability", { exact: false })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "ev-1" }).getAttribute("href")).toBe("#/t/demo/v/ev-1");
     const reject = screen.getByRole("button", { name: "Reject" });
     expect((reject as HTMLButtonElement).disabled).toBe(true);
     await userEvent.type(screen.getByLabelText("Reason (required)"), "Authorized pen test");

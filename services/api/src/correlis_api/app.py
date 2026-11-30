@@ -38,6 +38,8 @@ from .body_limits import IngestionBodyLimitMiddleware
 from .collector_auth import get_authenticated_collector
 from .dependencies import get_ontology_registry, get_scenario_repository
 from .entities import router as entities_router
+from .evidence import install_evidence_store
+from .evidence import router as evidence_router
 from .health import (
     check_database_connectivity,
     check_migration_state,
@@ -134,6 +136,7 @@ def create_app(
         )
         install_rate_limiters(application.state, resolved_settings)
         install_oidc(application.state, resolved_settings)
+        install_evidence_store(application.state, resolved_settings)
 
         if injected_engine is not None:
             application.state.database_engine = injected_engine
@@ -179,6 +182,7 @@ def create_app(
     )
     install_rate_limiters(api.state, resolved_settings)
     install_oidc(api.state, resolved_settings)
+    install_evidence_store(api.state, resolved_settings)
     api.add_middleware(
         IngestionBodyLimitMiddleware, max_body_bytes=resolved_settings.ingest_max_body_bytes
     )
@@ -262,6 +266,7 @@ def create_app(
     api.include_router(relationships_router)
     api.include_router(entities_router)
     api.include_router(auth_router)
+    api.include_router(evidence_router)
     mount_web_app(api, resolved_settings.web_dir)
 
     @api.get("/health", response_model=LiveHealthResponse)

@@ -36,12 +36,16 @@ def setup(tmp_path, monkeypatch):
         alembic_config_path=ROOT / "alembic.ini",
         credential_pepper=PEPPER,
         database_url=url,
+        evidence_dir=tmp_path / "evidence",
     )
     with TestClient(create_app(settings, engine=engine)) as client:
 
-        def transport(method, path, *, token=None, body=None):
+        def transport(method, path, *, token=None, body=None, raw=None):
             headers = {"Authorization": f"Bearer {token}"} if token else {}
-            response = client.request(method, path, json=body, headers=headers)
+            if raw is not None:
+                response = client.request(method, path, content=raw, headers=headers)
+            else:
+                response = client.request(method, path, json=body, headers=headers)
             return response.status_code, response.json()
 
         yield _load_demo(), transport, create_session_factory(engine), client
@@ -58,6 +62,12 @@ def test_demo_builds_a_scene_and_is_rerunnable(setup):
     assert len(first.lineage["relationships"]) == 4
     assert [t["to_state"] for t in first.lineage["state_transitions"]] == ["observed", "confirmed"]
     assert any("Ingesting 7 observations" in line for line in logs)
+    assert first.evidence == {"created": 7, "existing": 0}
+    operator = {"Authorization": f"Bearer {first.operator_token}"}
+    evidence_id = "obs-003-exploit-evidence-0"
+    download = client.get(f"/api/v1/tenants/demo/evidence/{evidence_id}/content", headers=operator)
+    assert download.status_code == 200
+    assert b'"obs-003-exploit"' in download.content
 
     me = client.get(
         "/api/v1/operators/me", headers={"Authorization": f"Bearer {first.operator_token}"}
@@ -67,6 +77,7 @@ def test_demo_builds_a_scene_and_is_rerunnable(setup):
 
     second = demo.run_demo(transport, sf, pepper=PEPPER, log=lambda _: None)
     assert second.ingested == {"created": 0, "existing": 7}
+    assert second.evidence == {"created": 0, "existing": 7}
     assert second.scene["scene_id"] == first.scene["scene_id"]
     assert second.operator_token != first.operator_token
 

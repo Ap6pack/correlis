@@ -531,6 +531,37 @@ class OperatorSessionRecord(Base):
     )
 
 
+class EvidenceContentRecord(Base):
+    __tablename__ = "evidence_contents"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    collector_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    stored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (CheckConstraint("size_bytes >= 0", name="ck_evidence_contents_size"),)
+
+
+class EvidenceContentAccessRecord(Base):
+    __tablename__ = "evidence_content_access_events"
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    evidence_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    operator_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    credential_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    accessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        Index("ix_evidence_content_access_tenant_time", "tenant_id", "accessed_at"),
+        Index("ix_evidence_content_access_evidence", "tenant_id", "evidence_id"),
+    )
+
+
 class EntityRecord(Base):
     __tablename__ = "entities"
 
