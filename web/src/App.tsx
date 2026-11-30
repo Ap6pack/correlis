@@ -6,6 +6,7 @@ import { EntityDetail } from "./EntityDetail";
 import { EvidenceDetail } from "./EvidenceDetail";
 import { RelationshipDetail, RelationshipList } from "./Relationships";
 import { SceneList } from "./SceneList";
+import { TenantAdmin } from "./TenantAdmin";
 import { TenantNav } from "./TenantNav";
 
 const PROJECTION_VERSION = "1";
@@ -68,6 +69,15 @@ export function App() {
         role={role(route.tenant)}
       />
     );
+  } else if (route.name === "admin") {
+    content =
+      role(route.tenant) === "admin" ? (
+        <TenantAdmin tenant={route.tenant} currentOperatorId={me.operator_id} />
+      ) : (
+        <p role="alert" className="error">
+          Administration requires the admin role for this tenant.
+        </p>
+      );
   } else if (route.name === "evidence") {
     content = <EvidenceDetail tenant={route.tenant} evidenceId={route.evidenceId} />;
   } else if (route.name === "entity") {
@@ -101,7 +111,7 @@ export function App() {
         </button>
       </header>
       <main>
-        {route.name !== "home" && <TenantNav tenant={route.tenant} active={route.name} />}
+        {route.name !== "home" && <TenantNav tenant={route.tenant} active={route.name} isAdmin={role(route.tenant) === "admin"} />}
         {content}
       </main>
     </>

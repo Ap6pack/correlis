@@ -52,7 +52,9 @@ The target architecture above is the destination, not the current deployment. To
   entities, and relationships (with review status)
   over tenant-scoped HTTP routes using bearer tokens, and analysts record actions
   that the scene projector applies (`contained`, `closed`) and review relationships
-  (`confirmed`, `rejected`, `suppressed`).
+  (`confirmed`, `rejected`, `suppressed`). Tenant administrators read projector status
+  scoped to their tenant and manage the tenant's grants, audited and never leaving the tenant
+  without an enabled administrator.
 - **Web app:** an initial React and TypeScript investigation app (`web/`) served at `/app`
   covers sign-in, scene lists and detail with an attack graph and timeline, review
   annotations, scene actions, relationship and entity exploration, and relationship review.
@@ -61,7 +63,7 @@ The target architecture above is the destination, not the current deployment. To
 - **Evidence content:** collectors upload raw evidence bytes addressed by SHA-256 into a
   tenant-partitioned filesystem store; operators download them hash-verified, as attachments,
   with every access recorded.
-- **Not yet built:** object-storage backends and retention for evidence content, HTTP APIs for correlation and projector configuration, entity resolution,
+- **Not yet built:** object-storage backends and retention for evidence content, changing projector and correlation configuration over HTTP, entity resolution,
   pruning disputed edges from the correlation projection, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.
 

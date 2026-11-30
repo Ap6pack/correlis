@@ -86,3 +86,5 @@ svg a:hover .edge, svg a:focus .edge { stroke-width: 3; }
 .stream-open { color: var(--fg); border-color: currentColor; }
 .withdrawn { color: var(--muted); }
 .withdrawn-note { border-left: 3px solid var(--danger); padding-left: 0.6rem; }
+.projector-failed { color: var(--danger); }
+.projector-paused { color: var(--muted); }

@@ -192,6 +192,53 @@ export interface EvidenceDetail {
   content: { available: boolean; size_bytes: number | null; media_type: string | null; stored_at: string | null };
 }
 
+export interface ProjectorStatus {
+  name: string;
+  version: string;
+  status: string;
+  last_processed_at: string | null;
+  updated_at: string;
+  tenant_backlog: number;
+  tenant_backlog_capped: boolean;
+  tenant_active_failures: number;
+  config: Record<string, string | boolean> | null;
+}
+
+export interface ProjectorFailure {
+  projector_name: string;
+  projector_version: string;
+  observation_id: string;
+  status: string;
+  attempt_count: number;
+  error_code: string;
+  error_type: string;
+  safe_message: string;
+  first_failed_at: string;
+  last_failed_at: string;
+  resolved_at: string | null;
+}
+
+export interface TenantGrant {
+  operator_id: string;
+  display_name: string;
+  operator_status: string;
+  role: Role;
+  granted_by: string;
+  granted_at: string;
+  updated_at: string;
+}
+
+export interface GrantEvent {
+  event_id: string;
+  operator_id: string;
+  action: "granted" | "role_changed" | "revoked";
+  from_role: Role | null;
+  to_role: Role | null;
+  actor_operator_id: string;
+  request_id: string | null;
+  occurred_at: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -299,7 +346,21 @@ export const api = {
   entityLineage: (tenant: string, version: string, id: string) =>
     request<EntityLineage>(`${entitiesBase(tenant, version)}/${encodeURIComponent(id)}/lineage`),
   evidence: (tenant: string, id: string) => request<EvidenceDetail>(evidenceUrl(tenant, id)),
+  projectors: (tenant: string) => request<{ items: ProjectorStatus[] }>(`${adminBase(tenant)}/projectors`),
+  projectorFailures: (tenant: string) =>
+    request<{ items: ProjectorFailure[] }>(`${adminBase(tenant)}/projector-failures`),
+  grants: (tenant: string) => request<{ items: TenantGrant[] }>(`${adminBase(tenant)}/grants`),
+  grantEvents: (tenant: string) => request<{ items: GrantEvent[] }>(`${adminBase(tenant)}/grant-events`),
+  setGrant: (tenant: string, operatorId: string, role: Role) =>
+    request<{ change: "granted" | "role_changed" | "unchanged"; grant: TenantGrant }>(
+      `${adminBase(tenant)}/grants/${encodeURIComponent(operatorId)}`,
+      { method: "PUT", body: { role } },
+    ),
+  revokeGrant: (tenant: string, operatorId: string) =>
+    request<void>(`${adminBase(tenant)}/grants/${encodeURIComponent(operatorId)}`, { method: "DELETE" }),
 };
+
+const adminBase = (tenant: string) => `/api/v1/tenants/${encodeURIComponent(tenant)}/admin`;
 
 export const evidenceUrl = (tenant: string, id: string) =>
   `/api/v1/tenants/${encodeURIComponent(tenant)}/evidence/${encodeURIComponent(id)}`;
