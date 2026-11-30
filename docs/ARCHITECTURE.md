@@ -56,7 +56,7 @@ The target architecture above is the destination, not the current deployment. To
 - **Web app:** an initial React and TypeScript investigation app (`web/`) served at `/app`
   covers sign-in, scene lists and detail with an attack graph and timeline, review
   annotations, scene actions, relationship and entity exploration, and relationship review.
-- **Not yet built:** raw evidence-content storage, live updates in the web app,
+- **Not yet built:** raw evidence-content storage, server push to the web app (it polls),
   HTTP APIs for correlation and projector configuration, entity resolution,
   pruning disputed edges from correlation and scenes, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.

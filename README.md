@@ -38,7 +38,7 @@ authenticated collector ingestion to durable Attack Scenes:
 
 Not yet built:
 
-- Live updates in the web app (views refresh on load and after actions).
+- Server push for the web app; live views poll the API (see below).
 - HTTP APIs for correlation and projector configuration; these are available only
   through the admin CLI. Entities, relationships, and Attack Scenes are readable over
   HTTP by granted operators.
@@ -198,6 +198,14 @@ make web-install && make web-build   # then `make run` and open http://localhost
 make web-dev                          # Vite dev server on :5173, proxying /api and /auth to :8080
 make web-test                         # typecheck and component tests
 ```
+
+Scene detail refreshes every 10 seconds and the scene list every 15 seconds while it shows a
+single page, so state changes from the projector worker and other analysts appear without
+reloading. Polling pauses while the tab is hidden and refreshes as soon as it is visible again. A
+**Live** toggle, remembered per browser, turns it off. Refreshes never overlap, replace data only
+when it changed, and keep an analyst's unsaved reason. A failed background refresh keeps the
+current view and shows that it is retrying. Each refresh is an ordinary authenticated request,
+well within the default operator rate limit.
 
 Responses under `/app` carry a strict Content-Security-Policy (`default-src 'self'`, no inline
 scripts or styles, `frame-ancestors 'none'`) plus `nosniff`, `no-referrer`, and `DENY` framing

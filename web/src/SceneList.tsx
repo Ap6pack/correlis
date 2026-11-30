@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Scene } from "./api";
 import { formatTime, label } from "./format";
+import { changed, LiveIndicator, SCENE_LIST_REFRESH_MS, useLive, usePolling } from "./live";
 import { href } from "./router";
 
 const STATES = ["", "observed", "confirmed", "contained", "closed"] as const;
@@ -11,6 +12,10 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
   const [state, setState] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pages, setPages] = useState(0);
+  const [live, setLive] = useLive();
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
   const load = useCallback(
     async (after: string | null) => {
@@ -20,6 +25,8 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
         const page = await api.scenes(tenant, version, { after, state: state || undefined });
         setScenes((current) => (after ? [...current, ...page.items] : page.items));
         setNext(page.page.has_more ? page.page.next_after_scene_id : null);
+        setPages((n) => (after ? n + 1 : 1));
+        setUpdatedAt(Date.now());
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "Could not load scenes.");
       } finally {
@@ -33,10 +40,27 @@ export function SceneList({ tenant, version }: { tenant: string; version: string
     void load(null);
   }, [load]);
 
+  // Refresh only the first page, and only while it is the only page shown, so
+  // "Load more" results are never replaced underneath the reader.
+  const refresh = useCallback(async () => {
+    try {
+      const page = await api.scenes(tenant, version, { state: state || undefined });
+      setScenes((current) => (changed(current, page.items) ? page.items : current));
+      setNext(page.page.has_more ? page.page.next_after_scene_id : null);
+      setUpdatedAt(Date.now());
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    }
+  }, [tenant, version, state]);
+
+  usePolling(refresh, SCENE_LIST_REFRESH_MS, live && pages === 1 && error === null);
+
   return (
     <section>
       <div className="toolbar">
         <h2>Attack Scenes · {tenant}</h2>
+        <LiveIndicator live={live} onToggle={setLive} updatedAt={updatedAt} failed={refreshFailed} />
         <label>
           State{" "}
           <select value={state} onChange={(e) => setState(e.target.value)} aria-label="Filter by state">
