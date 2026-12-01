@@ -45,8 +45,8 @@ Not yet built:
   status and manage their tenant's grants over HTTP (see Tenant administration).
 - Pruning disputed edges in the correlation projection itself: correlation rules still record
   matches that rely on a disputed edge; Attack Scenes (policy v2) discount them.
-- Production deployment guidance (TLS termination, secrets management, backups); the
-  container image and Compose stack target local and evaluation use.
+- High availability: the documented deployment is a single host with one API process (see
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
 - Entity resolution and merging.
 - A user interface.
 
@@ -85,6 +85,10 @@ the reference scenario through the collector API, runs the projector worker, and
 persistent Attack Scene together with an analyst token for exploring the operator API.
 
 ### Run everything in containers
+
+For a TLS-terminated, hardened single-host deployment with file-based secrets, backups, and
+upgrades, follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and the files in `deploy/`. The
+stack below is for local development and evaluation.
 
 The `Dockerfile` builds one image with the API, `correlis-admin`, the projector worker,
 migrations, and the reference scenarios. It runs as an unprivileged user. Compose runs the

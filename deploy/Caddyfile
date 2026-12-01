@@ -1,0 +1,37 @@
+# Correlis behind Caddy: automatic HTTPS, HSTS, and only the routes production needs.
+# CORRELIS_DOMAIN is the public host name (for example correlis.example.com).
+# CORRELIS_TLS is "internal" for a private CA (testing) or an ACME e-mail address.
+{
+	admin off
+}
+
+{$CORRELIS_DOMAIN} {
+	tls {$CORRELIS_TLS}
+	encode zstd gzip
+
+	# Synthetic demo scenarios, their replay socket, and interactive API docs are not
+	# needed in production. Everything else requires authentication in the API itself.
+	@not_in_production path /docs /docs/* /redoc /openapi.json /api/v1/scenarios /api/v1/scenarios/* /ws/*
+	respond @not_in_production 404
+
+	# Evidence uploads may be up to CORRELIS_EVIDENCE_MAX_BYTES (10 MiB by default).
+	request_body {
+		max_size 11MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	reverse_proxy api:8080 {
+		# Stream server-sent events (operator push, observation streams) without buffering.
+		flush_interval -1
+		health_uri /health/live
+		health_interval 5s
+		# Hold and retry requests while the API restarts (deploys, crashes) instead of
+		# failing them; long-lived streams reconnect on their own.
+		lb_try_duration 20s
+		lb_try_interval 250ms
+	}
+}

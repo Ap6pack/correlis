@@ -64,6 +64,10 @@ The target architecture above is the destination, not the current deployment. To
 - **Evidence content:** collectors upload raw evidence bytes addressed by SHA-256 into a
   tenant-partitioned filesystem store; operators download them hash-verified, as attachments,
   with every access recorded.
+- **Deployment:** a documented single-host deployment (`docs/DEPLOYMENT.md`, `deploy/`):
+  Caddy for TLS and route filtering, file-based secrets (`<NAME>_FILE`), hardened containers,
+  and backup and restore scripts. High availability and multi-process API deployments are not
+  yet supported.
 - **Not yet built:** object-storage backends and retention for evidence content, changing projector and correlation configuration over HTTP, entity resolution,
   pruning disputed edges from the correlation projection, case/export integrations, the optional AI analyst service, and the
   Attack Scene web application.

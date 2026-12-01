@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+from correlis_store.config import env_or_file
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -186,9 +188,9 @@ class Settings:
             port=os.getenv("CORRELIS_PORT", "8080"),
             log_level=os.getenv("CORRELIS_LOG_LEVEL", "INFO"),
             scenario_dir=Path(os.getenv("CORRELIS_SCENARIO_DIR", "./scenarios")),
-            database_url=os.getenv("CORRELIS_DATABASE_URL") or None,
+            database_url=env_or_file("CORRELIS_DATABASE_URL"),
             alembic_config_path=Path(os.getenv("CORRELIS_ALEMBIC_CONFIG", "./alembic.ini")),
-            credential_pepper=os.getenv("CORRELIS_CREDENTIAL_PEPPER") or None,
+            credential_pepper=env_or_file("CORRELIS_CREDENTIAL_PEPPER"),
             ingest_max_body_bytes=os.getenv("CORRELIS_INGEST_MAX_BODY_BYTES", "2097152"),
             ingest_max_batch_size=os.getenv("CORRELIS_INGEST_MAX_BATCH_SIZE", "100"),
             query_default_page_size=os.getenv("CORRELIS_QUERY_DEFAULT_PAGE_SIZE", "50"),
@@ -219,7 +221,7 @@ class Settings:
             collector_rate_limit_burst=os.getenv("CORRELIS_COLLECTOR_RATE_LIMIT_BURST", "240"),
             oidc_issuer=os.getenv("CORRELIS_OIDC_ISSUER") or None,
             oidc_client_id=os.getenv("CORRELIS_OIDC_CLIENT_ID") or None,
-            oidc_client_secret=os.getenv("CORRELIS_OIDC_CLIENT_SECRET") or None,
+            oidc_client_secret=env_or_file("CORRELIS_OIDC_CLIENT_SECRET"),
             oidc_redirect_uri=os.getenv("CORRELIS_OIDC_REDIRECT_URI") or None,
             oidc_scopes=os.getenv("CORRELIS_OIDC_SCOPES", "openid"),
             session_lifetime_minutes=os.getenv("CORRELIS_SESSION_LIFETIME_MINUTES", "720"),

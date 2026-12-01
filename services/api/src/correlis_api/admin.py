@@ -4,7 +4,6 @@ import argparse
 import getpass
 import json
 import logging
-import os
 import signal
 import sys
 import threading
@@ -48,6 +47,7 @@ from correlis_store import (
     resolve_attack_scene_policy,
     resolve_correlation_rule_registry,
 )
+from correlis_store.config import env_or_file
 
 
 def _jsonable(v):
@@ -67,7 +67,7 @@ def _jsonable(v):
 
 
 def _session_resources():
-    url = os.getenv("CORRELIS_DATABASE_URL")
+    url = env_or_file("CORRELIS_DATABASE_URL")
     if not url:
         raise RuntimeError("CORRELIS_DATABASE_URL is required")
     engine = create_database_engine(url)
@@ -369,7 +369,7 @@ def main(argv=None) -> int:
         elif args.group == "collectors" and args.cmd == "disable":
             out = r.disable_collector(args.tenant_id, args.collector_id)
         elif args.group == "credentials" and args.cmd == "issue":
-            pepper = os.getenv("CORRELIS_CREDENTIAL_PEPPER")
+            pepper = env_or_file("CORRELIS_CREDENTIAL_PEPPER")
             out = r.issue_credential(
                 args.tenant_id,
                 args.collector_id,
@@ -453,7 +453,7 @@ def main(argv=None) -> int:
             out = operators.issue_credential(
                 args.operator_id,
                 name=args.name,
-                pepper=os.getenv("CORRELIS_CREDENTIAL_PEPPER"),
+                pepper=env_or_file("CORRELIS_CREDENTIAL_PEPPER"),
                 expires_at=_dt(args.expires_at),
             )
             print(
