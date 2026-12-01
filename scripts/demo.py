@@ -330,10 +330,11 @@ def _print_result(result: DemoResult, base_url: str) -> None:
 
 def main() -> int:
     from correlis_store import create_database_engine, create_session_factory
+    from correlis_store.config import env_or_file
 
     base_url = os.getenv("CORRELIS_BASE_URL", DEFAULT_BASE_URL)
-    database_url = os.getenv("CORRELIS_DATABASE_URL")
-    pepper = os.getenv("CORRELIS_CREDENTIAL_PEPPER")
+    database_url = env_or_file("CORRELIS_DATABASE_URL")
+    pepper = env_or_file("CORRELIS_CREDENTIAL_PEPPER")
     if not database_url or not pepper:
         print(
             "CORRELIS_DATABASE_URL and CORRELIS_CREDENTIAL_PEPPER are required "

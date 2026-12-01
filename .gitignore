@@ -239,3 +239,7 @@ uv.lock.local
 
 correlis-postgres-data/
 .data/
+
+# Production deployment (docs/DEPLOYMENT.md)
+deploy/production.env
+deploy/backups/
