@@ -43,6 +43,8 @@ from .attack_scenes import (
     AttackSceneStateTransition,
     ProjectedAttackScene,
     ProjectedAttackScenePage,
+    SceneSearch,
+    SceneSearchPage,
 )
 from .collector_auth import CollectorAuthenticator, is_collector_principal_active
 from .collector_repository import (
@@ -486,6 +488,8 @@ __all__ = [
     "SceneChange",
     "SceneChangeTracker",
     "TenantChangeFeed",
+    "SceneSearch",
+    "SceneSearchPage",
     "CollectorAdminEvent",
     "TenantCollector",
     "TenantCollectorCredential",

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 from correlis_schema import IncidentState
-from sqlalchemy import select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .attack_scenes import (
@@ -15,6 +16,8 @@ from .attack_scenes import (
     AttackSceneStateTransition,
     ProjectedAttackScene,
     ProjectedAttackScenePage,
+    SceneSearch,
+    SceneSearchPage,
 )
 from .models import (
     AttackSceneEntityRecord,
@@ -22,6 +25,7 @@ from .models import (
     AttackSceneRecord,
     AttackSceneRelationshipRecord,
     AttackSceneStateTransitionRecord,
+    EntityRecord,
 )
 
 
@@ -45,6 +49,14 @@ def _scene(row: AttackSceneRecord) -> ProjectedAttackScene:
         row.withdrawn_at,
         row.withdrawn_reason,
     )
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class AttackSceneRepository:
@@ -152,6 +164,99 @@ class AttackSceneRepository:
                 _scene(row)
                 for row in session.scalars(stmt.order_by(AttackSceneRecord.scene_id).limit(limit))
             )
+
+    def search_scene_page(
+        self,
+        *,
+        projection_version: str,
+        tenant_id: str,
+        search: SceneSearch,
+        limit: int = 100,
+        after_scene_id: str | None = None,
+        after_last_seen: datetime | None = None,
+    ) -> SceneSearchPage:
+        """One page of scenes matching ``search``, keyset-paginated for either sort."""
+
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        if search.sort not in ("scene_id", "recent"):
+            raise ValueError("sort must be scene_id or recent")
+        scene = AttackSceneRecord
+        stmt = select(scene).where(
+            scene.projection_version == projection_version, scene.tenant_id == tenant_id
+        )
+        if search.state is not None:
+            stmt = stmt.where(scene.state == search.state.value)
+        if not search.include_withdrawn:
+            stmt = stmt.where(scene.withdrawn_at.is_(None))
+        if search.seen_from is not None:
+            stmt = stmt.where(scene.last_seen >= search.seen_from)
+        if search.seen_to is not None:
+            stmt = stmt.where(scene.first_seen <= search.seen_to)
+        if search.text:
+            pattern = "%" + _escape_like(search.text.lower()) + "%"
+            member = AttackSceneEntityRecord
+            stmt = stmt.where(
+                exists(
+                    select(1)
+                    .select_from(member)
+                    .outerjoin(
+                        EntityRecord,
+                        and_(
+                            EntityRecord.projection_version == member.entity_projection_version,
+                            EntityRecord.tenant_id == member.tenant_id,
+                            EntityRecord.entity_id == member.entity_id,
+                        ),
+                    )
+                    .where(
+                        member.projection_version == scene.projection_version,
+                        member.tenant_id == scene.tenant_id,
+                        member.scene_id == scene.scene_id,
+                        or_(
+                            func.lower(member.entity_id).like(pattern, escape="\\"),
+                            func.lower(EntityRecord.label).like(pattern, escape="\\"),
+                        ),
+                    )
+                )
+            )
+        if search.disputed is not None:
+            has_disputed = exists(
+                select(1).where(
+                    AttackSceneRelationshipRecord.projection_version == scene.projection_version,
+                    AttackSceneRelationshipRecord.tenant_id == scene.tenant_id,
+                    AttackSceneRelationshipRecord.scene_id == scene.scene_id,
+                    AttackSceneRelationshipRecord.relationship_id.in_(
+                        sorted(search.disputed_relationship_ids)
+                    ),
+                )
+            )
+            stmt = stmt.where(has_disputed if search.disputed else ~has_disputed)
+        if search.sort == "recent":
+            if after_last_seen is not None and after_scene_id is not None:
+                stmt = stmt.where(
+                    or_(
+                        scene.last_seen < after_last_seen,
+                        and_(scene.last_seen == after_last_seen, scene.scene_id > after_scene_id),
+                    )
+                )
+            stmt = stmt.order_by(scene.last_seen.desc(), scene.scene_id)
+        else:
+            if after_scene_id is not None:
+                stmt = stmt.where(scene.scene_id > after_scene_id)
+            stmt = stmt.order_by(scene.scene_id)
+        with self._session_scope() as session:
+            rows = [_scene(r) for r in session.scalars(stmt.limit(limit + 1))]
+        has_more = len(rows) > limit
+        items = tuple(rows[:limit])
+        last = items[-1] if has_more and items else None
+        return SceneSearchPage(
+            items=items,
+            has_more=has_more,
+            next_after_scene_id=last.scene_id if last else None,
+            next_after_last_seen=(
+                _utc(last.last_seen) if last and search.sort == "recent" else None
+            ),
+        )
 
     def get_lineage(
         self, *, projection_version: str, tenant_id: str, scene_id: str

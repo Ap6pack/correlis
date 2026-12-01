@@ -28,6 +28,34 @@ class ProjectedAttackScene:
 
 
 @dataclass(frozen=True, slots=True)
+class SceneSearch:
+    """Filters for searching a tenant's scenes; every field is optional.
+
+    ``text`` matches member entity IDs and labels case-insensitively.
+    ``seen_from``/``seen_to`` keep scenes whose activity window overlaps them.
+    ``disputed_relationship_ids`` with ``disputed`` keeps scenes that do (True)
+    or do not (False) have a member in that set.
+    """
+
+    state: IncidentState | None = None
+    include_withdrawn: bool = True
+    text: str | None = None
+    seen_from: datetime | None = None
+    seen_to: datetime | None = None
+    disputed: bool | None = None
+    disputed_relationship_ids: frozenset[str] = frozenset()
+    sort: str = "scene_id"
+
+
+@dataclass(frozen=True, slots=True)
+class SceneSearchPage:
+    items: tuple[ProjectedAttackScene, ...]
+    has_more: bool
+    next_after_scene_id: str | None
+    next_after_last_seen: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectedAttackScenePage:
     items: tuple[ProjectedAttackScene, ...]
     next_after_scene_id: str | None

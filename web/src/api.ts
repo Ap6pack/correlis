@@ -48,7 +48,13 @@ export interface Scene {
 
 export interface ScenePage {
   items: Scene[];
-  page: { limit: number; returned: number; has_more: boolean; next_after_scene_id: string | null };
+  page: {
+    limit: number;
+    returned: number;
+    has_more: boolean;
+    next_after_scene_id: string | null;
+    next_cursor?: string | null;
+  };
 }
 
 export interface RelationshipReview {
@@ -337,12 +343,28 @@ export const api = {
   scenes(
     tenant: string,
     version: string,
-    options: { after?: string | null; state?: string; includeWithdrawn?: boolean } = {},
+    options: {
+      after?: string | null;
+      cursor?: string | null;
+      state?: string;
+      includeWithdrawn?: boolean;
+      q?: string;
+      seenFrom?: string;
+      seenTo?: string;
+      disputed?: boolean;
+      sort?: "recent" | "scene_id";
+    } = {},
   ) {
     const query = new URLSearchParams();
     if (options.after) query.set("after_scene_id", options.after);
+    if (options.cursor) query.set("cursor", options.cursor);
     if (options.state) query.set("state", options.state);
     if (options.includeWithdrawn) query.set("include_withdrawn", "true");
+    if (options.q) query.set("q", options.q);
+    if (options.seenFrom) query.set("seen_from", options.seenFrom);
+    if (options.seenTo) query.set("seen_to", options.seenTo);
+    if (options.disputed !== undefined) query.set("disputed", String(options.disputed));
+    if (options.sort) query.set("sort", options.sort);
     const suffix = query.size ? `?${query}` : "";
     return request<ScenePage>(`${scenesBase(tenant, version)}${suffix}`);
   },

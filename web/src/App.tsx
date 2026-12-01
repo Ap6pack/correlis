@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, signInUrl, type Me } from "./api";
-import { href, useRoute } from "./router";
+import { href, NO_FILTERS, useRoute } from "./router";
 import { SceneDetail } from "./SceneDetail";
 import { EntityDetail } from "./EntityDetail";
 import { EvidenceDetail } from "./EvidenceDetail";
@@ -57,7 +57,7 @@ export function App() {
   if (route.name === "scene") {
     content = <SceneDetail tenant={route.tenant} version={PROJECTION_VERSION} sceneId={route.sceneId} role={role(route.tenant)} />;
   } else if (route.name === "scenes") {
-    content = <SceneList tenant={route.tenant} version={PROJECTION_VERSION} />;
+    content = <SceneList tenant={route.tenant} version={PROJECTION_VERSION} filters={route.filters ?? NO_FILTERS} />;
   } else if (route.name === "relationships") {
     content = <RelationshipList tenant={route.tenant} version={PROJECTION_VERSION} />;
   } else if (route.name === "relationship") {

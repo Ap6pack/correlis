@@ -34,8 +34,8 @@ beforeEach(() => {
         return json({ operator_id: "ada", display_name: "Ada", authentication: "session", csrf_token: "c", expires_at: null });
       if (url === "/api/v1/operators/me")
         return json({ operator_id: "ada", display_name: "Ada", tenants: [{ tenant_id: "demo", role: "viewer" }] });
-      if (url === BASE) return json({ items: [scene("live", false)], page: { has_more: false, next_after_scene_id: null } });
-      if (url === `${BASE}?include_withdrawn=true`)
+      if (url === `${BASE}?sort=recent`) return json({ items: [scene("live", false)], page: { has_more: false, next_after_scene_id: null } });
+      if (url === `${BASE}?include_withdrawn=true&sort=recent`)
         return json({ items: [scene("live", false), scene("gone", true)], page: { has_more: false, next_after_scene_id: null } });
       if (url === `${BASE}/gone/lineage`)
         return json({
@@ -71,7 +71,7 @@ describe("withdrawn scenes", () => {
     expect(screen.queryByText("withdrawn")).toBeNull();
     await userEvent.click(screen.getByRole("checkbox", { name: "Show withdrawn" }));
     await screen.findByRole("link", { name: "Attack Scene gone" });
-    expect(urls).toContain(`${BASE}?include_withdrawn=true`);
+    expect(urls).toContain(`${BASE}?include_withdrawn=true&sort=recent`);
     const badge = screen.getByText("withdrawn");
     expect(badge.getAttribute("title")).toBe("root relationship rejected");
   });

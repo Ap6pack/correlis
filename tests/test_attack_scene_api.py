@@ -153,6 +153,7 @@ def test_list_scenes_paginates_by_scene_id_and_filters_state(env):
         "returned": 2,
         "has_more": True,
         "next_after_scene_id": "scene:b",
+        "next_cursor": None,
     }
     assert first.headers["X-Request-ID"] == body["request_id"]
     _assert_no_sequences(body)
