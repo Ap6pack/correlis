@@ -1,9 +1,11 @@
 # Local development
 
-Correlis currently provides a FastAPI application, Swagger/OpenAPI documentation,
-JSON scenario and operational endpoints, and a demonstration WebSocket replay.
-It does **not** yet provide the final Attack Scene browser interface. The browser
-view available today is the API documentation at `http://localhost:8080/docs`.
+This page is for people developing Correlis. To simply try it, run `make try` and follow
+the [user guide](docs/GUIDE.md#4-try-it-on-your-computer): it starts the database, the API,
+the web app, the worker, and a local test sign-in page in one command.
+
+Correlis is a FastAPI application with a PostgreSQL store, a projector worker, the
+`correlis-admin` CLI, and a React web app served at `/app`.
 
 ## Requirements
 
@@ -138,9 +140,13 @@ make web-dev        # or: Vite on http://localhost:5173/app/ with /api and /auth
 make web-test
 ```
 
-Signing in requires OIDC settings (see the README's "Browser sign-in (OIDC)" section) and an
-identity linked with `correlis-admin operators link-oidc`. For plain-http local development, set
-`CORRELIS_SESSION_COOKIE_SECURE=false`, because browsers do not send `Secure` cookies over http.
+Signing in needs an OpenID Connect provider. `make try` provides a local-only test provider
+(`scripts/dev_idp.py`) and links the demo operators to it, which is the easiest way to work on
+the web app: run `make try`, then `make web-dev` in another terminal for hot reload. To use
+your own provider instead, set the OIDC settings (see the README's "Browser sign-in (OIDC)"
+section) and link an identity with `correlis-admin operators link-oidc`. For plain-http local
+development, set `CORRELIS_SESSION_COOKIE_SECURE=false`, because browsers do not send `Secure`
+cookies over http.
 
 ## Run the automated tests
 

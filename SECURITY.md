@@ -29,3 +29,6 @@ fixes.
 - Raw evidence must be treated as untrusted content.
 - AI prompts must not directly consume unbounded raw telemetry.
 - Analyst actions must be attributable and auditable.
+- The local test sign-in started by `make try` (`scripts/dev_idp.py`) signs anyone in without
+  a password. It listens only on the loopback interface and must never be exposed or used for
+  a real deployment; real deployments use an OpenID Connect provider.

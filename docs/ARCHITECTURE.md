@@ -56,9 +56,11 @@ The target architecture above is the destination, not the current deployment. To
   scoped to their tenant, manage the tenant's grants (audited, never leaving the tenant
   without an enabled administrator), and see and cut off collectors: revoke credentials or
   disable a collector, also audited.
-- **Web app:** an initial React and TypeScript investigation app (`web/`) served at `/app`
-  covers sign-in, scene lists and detail with an attack graph and timeline, review
-  annotations, scene actions, relationship and entity exploration, and relationship review.
+- **Web app:** a React and TypeScript investigation app (`web/`) served at `/app` covers
+  sign-in, scene search and filters, scene detail with an attack graph and a timeline of
+  observations and analyst decisions, scene actions, relationship review, entity and evidence
+  pages, live updates, and a tenant Admin tab. `make try` runs it locally with a loopback-only
+  test identity provider (`scripts/dev_idp.py`) that is never part of a deployment.
 - **Server push:** a per-tenant server-sent event stream notifies the web app of Attack Scene
   updates and analyst actions so views refetch immediately; polling remains as a fallback.
 - **Evidence content:** collectors upload raw evidence bytes addressed by SHA-256 into a
@@ -68,9 +70,10 @@ The target architecture above is the destination, not the current deployment. To
   Caddy for TLS and route filtering, file-based secrets (`<NAME>_FILE`), hardened containers,
   and backup and restore scripts. High availability and multi-process API deployments are not
   yet supported.
-- **Not yet built:** object-storage backends and retention for evidence content, changing projector and correlation configuration over HTTP, entity resolution,
-  pruning disputed edges from the correlation projection, case/export integrations, the optional AI analyst service, and the
-  Attack Scene web application.
+- **Not yet built:** connectors for security products, object-storage backends and retention
+  for evidence content, changing projector and correlation configuration over HTTP, entity
+  resolution, pruning disputed edges from the correlation projection, case and export
+  integrations, and the optional AI analyst service.
 
 ## Core components
 

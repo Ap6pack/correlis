@@ -15,7 +15,7 @@ CORRELIS_HOST ?= 0.0.0.0
 CORRELIS_PORT ?= 8080
 CORRELIS_BASE_URL ?= http://localhost:$(CORRELIS_PORT)
 
-.PHONY: install local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate worker demo image app-up app-down web-install web-test web-build web-dev
+.PHONY: install try local-setup local-db doctor test test-unit test-postgres test-all run smoke lint clean bundle db-up db-down migrate worker demo image app-up app-down web-install web-test web-build web-dev
 
 install:
 	$(PYTHON) -m venv $(VENV)
@@ -57,6 +57,11 @@ test-all: test test-postgres
 run:
 	PYTHONPATH=$(PYTHONPATH) $(PY) -m uvicorn correlis_api.app:app --host $(CORRELIS_HOST) --port $(CORRELIS_PORT) --reload
 
+
+# One command to try Correlis in a browser on this computer (see docs/GUIDE.md).
+try: local-setup local-db
+	@test -f web/dist/index.html || ($(MAKE) web-install && $(MAKE) web-build)
+	PYTHONPATH=$(PYTHONPATH) $(PY) scripts/try_local.py
 
 demo:
 	CORRELIS_BASE_URL=$(CORRELIS_BASE_URL) PYTHONPATH=$(PYTHONPATH) $(PY) scripts/demo.py

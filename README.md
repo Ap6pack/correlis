@@ -2,53 +2,62 @@
 
 > **See the attack as a system.**
 
-Correlis is an open, self-hosted cyber operations platform that turns exposure,
-identity, network, endpoint, cloud, and threat data into an evidence-backed live
-attack model.
+Correlis is an open, self-hosted tool for security teams. Your security tools (scanners,
+intrusion detection, endpoint agents, login logs) send it what they see. Correlis connects
+those separate signals into **Attack Scenes**: the story of one attack, showing which
+machines, accounts, and addresses are involved, how they connect, in what order things
+happened, and the evidence for every step. Analysts investigate scenes in a web app, record
+decisions, and challenge conclusions they disagree with.
 
-Correlis is not a SIEM replacement, a threat-map screensaver, or an LLM that
-invents incidents. It is the operational layer that reconstructs how security
-facts relate, how an attack changes over time, and why an analyst should trust
-each conclusion.
+Correlis uses fixed, published rules rather than guesswork or AI, so the same data always
+produces the same scenes, and every conclusion can be traced to raw evidence. It is not a
+SIEM replacement, a detection product, or an LLM that invents incidents.
+
+## Start here
+
+| You want to | Read |
+| --- | --- |
+| Understand what Correlis does, try it on your computer in minutes, and learn every screen | **[User guide](docs/GUIDE.md)** |
+| Run it for a team, behind TLS, with backups | [Deployment guide](docs/DEPLOYMENT.md) |
+| Send data to it or use its API | This README, from [Authenticated observation ingestion](#authenticated-observation-ingestion) onwards |
+| Develop Correlis | [Local development](LOCAL_DEVELOPMENT.md) and [Contributing](CONTRIBUTING.md) |
+| Understand the design | [Architecture](docs/ARCHITECTURE.md) and [Data model](docs/DATA_MODEL.md) |
 
 ## Product state
 
-**Pre-alpha.** Correlis has a working, operator-run backend pipeline from
-authenticated collector ingestion to durable Attack Scenes:
+**Pre-alpha.** The full path from collectors to an investigation web app works and is
+tested, but Correlis is young. What exists today:
 
-- Versioned cyber observation, entity, relationship, evidence, and attack-scene
-  contracts, with explicit provenance classes: observed, deterministic, analytic,
-  AI-suggested, analyst-confirmed, and analyst-rejected.
-- A versioned core ontology for entity types, identity candidates, directed
-  relationship constraints, and evidence-backed operational actions.
-- Tenant-scoped collector authentication with offline credential administration.
-- Authenticated single and batch observation ingestion into an immutable
-  PostgreSQL observation and evidence-reference store.
-- Collector-scoped observation readback and a resumable server-sent-event stream.
-- Content-addressed raw evidence storage: collectors upload the bytes an evidence
-  reference names, and operators download them hash-verified and audited.
-- A durable global ingest sequence with versioned projector checkpoints and
-  poison-observation failure handling.
-- Persistent entity and observed-relationship projections with full lineage.
-- A deterministic correlation projector executing immutable rulesets
-  (`COR-SEQ-001` exploit, `COR-SEQ-002` compromise, `COR-SEQ-003` lateral
-  movement) with derivation and evidence lineage.
-- Persistent, versioned Attack Scenes built from deterministic correlation
-  roots, with read-only administration through `correlis-admin`.
-- A file-backed synthetic reference scenario with an in-memory scene builder and
-  WebSocket replay for demos and contract compatibility.
+- **Ingestion:** tenant-scoped collector authentication; single and batch observation
+  ingestion into an immutable PostgreSQL store; collector readback and a resumable
+  server-sent-event stream; raw evidence upload with hash verification.
+- **Processing:** a durable, commit-ordered ingest sequence; versioned entity, relationship,
+  correlation, and Attack Scene projections with full lineage, kept current by a projector
+  worker; three deterministic correlation rules (`COR-SEQ-001` exploit, `COR-SEQ-002`
+  compromise, `COR-SEQ-003` lateral movement).
+- **Attack Scenes:** built from those rules, with incident states (observed, confirmed,
+  contained, closed); analyst reviews that prune disputed relationships and withdraw scenes
+  whose root is disputed (policy v2); search and filters.
+- **People and access:** operators separate from collectors, with per-tenant viewer, analyst,
+  and admin roles; OpenID Connect browser sign-in or bearer tokens; audited actions,
+  reviews, evidence downloads, and administration; per-principal rate limits.
+- **Web app** (`/app`): scene list and search, attack graph, timeline, actions, relationship
+  review, entity and evidence pages, live updates pushed from the server, and an Admin tab
+  for projector health, collectors, and access.
+- **Operations:** a container image, Compose stacks for local use and for a hardened
+  single-host production deployment with TLS, file-based secrets, and backup and restore.
 
 Not yet built:
 
-- Changing projector or correlation configuration, pausing projectors, and retrying failures
-  over HTTP; these remain `correlis-admin` operations. Tenant administrators can read projector
-  status and manage their tenant's grants over HTTP (see Tenant administration).
-- Pruning disputed edges in the correlation projection itself: correlation rules still record
-  matches that rely on a disputed edge; Attack Scenes (policy v2) discount them.
-- High availability: the documented deployment is a single host with one API process (see
-  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)).
-- Entity resolution and merging.
-- A user interface.
+- Ready-made connectors for security products: collectors send observations in Correlis's
+  format through the API (see the [user guide](docs/GUIDE.md#7-sending-your-own-data)).
+- Entity resolution: the same machine reported under different names stays separate.
+- Rules beyond the three above, and pruning disputed edges in the correlation projection
+  itself (scenes already discount them).
+- Changing projector or correlation configuration, pausing projectors, or retrying failures
+  over HTTP; these are `correlis-admin` operations.
+- High availability: the documented deployment is one host with one API process.
+- The optional AI analyst service described in the architecture.
 
 ## What makes Correlis different
 
@@ -64,7 +73,17 @@ structurally separate from observed facts.
 
 ## Quick start
 
-Requirements: Python 3.11+
+To try Correlis in a browser with an example attack (needs Python 3.11+, Docker, Node.js 20+):
+
+```bash
+make try          # then open http://localhost:8080/app/ and click Sign in
+```
+
+The [user guide](docs/GUIDE.md#4-try-it-on-your-computer) explains what this starts and what
+to look at. `make try` uses a local-only test sign-in page; real deployments use your
+identity provider.
+
+For development without the database (Python 3.11+ only):
 
 ```bash
 make install
@@ -72,17 +91,14 @@ make test
 make run
 ```
 
-Then open:
-
-- API documentation: `http://localhost:8080/docs`
-- Scenario list: `http://localhost:8080/api/v1/scenarios`
-- Built attack scene: `http://localhost:8080/api/v1/scenarios/initial-access-demo/scene`
-- WebSocket replay: `ws://localhost:8080/ws/scenarios/initial-access-demo/replay?speed=10`
-
+`make run` serves the API at `http://localhost:8080` with interactive API documentation at
+`/docs`. The built-in synthetic scenario is also available without a database, for contract
+and demo purposes: `/api/v1/scenarios`, `/api/v1/scenarios/initial-access-demo/scene`, and a
+WebSocket replay at `ws://localhost:8080/ws/scenarios/initial-access-demo/replay?speed=10`.
 With PostgreSQL running and migrated (`make local-setup`, `make local-db`; see
-[LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md)), `make demo` runs the full pipeline: it ingests
-the reference scenario through the collector API, runs the projector worker, and prints the
-persistent Attack Scene together with an analyst token for exploring the operator API.
+[LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md)), `make demo` ingests the reference scenario
+through the collector API, runs the projector worker, and prints the persistent Attack Scene
+together with an analyst token for exploring the operator API.
 
 ### Run everything in containers
 
@@ -114,15 +130,17 @@ packages/correlis-schema/   Stable cyber contracts
 packages/correlis-ontology/ Versioned object, relationship, and action semantics
 packages/correlis-store/    Persistence, projectors, correlation, and Attack Scenes
 services/api/               HTTP API, collector stream, and correlis-admin CLI
+web/                        Investigation web app (React and TypeScript), served at /app
 migrations/                 Alembic database migrations
 scenarios/                  Reproducible attack scenarios
-scripts/                    Local bootstrap and smoke-test helpers
-docs/                       Public architecture and data-model documentation
+scripts/                    make try, the demo, local bootstrap, and smoke-test helpers
+deploy/                     Production Compose stack, Caddy config, secrets and backup scripts
+docs/                       User guide, deployment guide, architecture, and data model
 ```
 
 ## Ontology-driven operational model
 
-Correlis uses one shared operational model for collectors, deterministic rules, APIs, and future UI views. The versioned core ontology documents entity types, identity candidates, valid directed relationship source and target types, and evidence-backed operational actions. Identity candidates describe future entity-resolution inputs; they do not automatically merge entities or replace explicit entity IDs.
+Correlis uses one shared operational model for collectors, deterministic rules, APIs, and the web app. The versioned core ontology documents entity types, identity candidates, valid directed relationship source and target types, and evidence-backed operational actions. Identity candidates describe future entity-resolution inputs; they do not automatically merge entities or replace explicit entity IDs.
 
 Operational actions are attributable to an actor and target, require evidence, and require reasons for sensitive decisions. Actions become new `analyst_action` observations so decisions are auditable facts rather than rewrites of historical records. The machine-readable contract is available from `GET /api/v1/ontology`.
 
@@ -173,7 +191,7 @@ The API exposes three health-check endpoints:
 - `GET /health/live` reports that the API process is operating; it does not access PostgreSQL or the filesystem.
 - `GET /health/ready` reports whether the API is ready for database-backed operational endpoints by checking that PostgreSQL is configured, reachable, and at the expected Alembic migration head.
 
-Readiness checks never create tables or run migrations. Operators must run `make migrate` as a separate deployment step before expecting readiness to pass. Scenario endpoints remain usable as reference functionality, but later operational endpoints will require readiness.
+Readiness checks never create tables or run migrations. Operators must run `make migrate` as a separate deployment step before expecting readiness to pass. The health, ontology, and synthetic scenario endpoints work without a database; endpoints that read or write Correlis data need it reachable and migrated.
 
 ## Investigation web app
 
@@ -342,7 +360,7 @@ correlis-admin credentials revoke --credential-id <credential-id>
 correlis-admin collectors disable --tenant-id tenant-a --collector-id collector-1
 ```
 
-The credential issuance command displays the complete token exactly once; complete tokens and plaintext secrets are never stored. Credentials are tenant-scoped through their collector, multiple active credentials support rotation, and disabling a collector invalidates all associated credentials. Administration is currently offline through `correlis-admin`; there is no user login or public administration API yet.
+The credential issuance command displays the complete token exactly once; complete tokens and plaintext secrets are never stored. Credentials are tenant-scoped through their collector, multiple active credentials support rotation, and disabling a collector invalidates all associated credentials. Collectors and their credentials are created with `correlis-admin`, which shows each new token once. Tenant administrators can list collectors, revoke credentials, and disable or re-enable collectors over HTTP and in the web app's Admin tab (see [Tenant administration](#tenant-administration)).
 
 ## Operator administration
 
@@ -605,7 +623,7 @@ curl \
   http://localhost:8080/api/v1/observations
 ```
 
-A new immutable observation returns `created` with HTTP 201. An identical complete-request retry returns HTTP 200 with `existing`. A changed immutable observation or evidence payload for an existing identifier returns HTTP 409 without exposing stored payloads, hashes, tokens, digests, or pepper material.
+A new immutable observation returns `created` with HTTP 201. An identical complete-request retry returns HTTP 200 with `existing`. Collectors should always send the observation `id`, `ingest_time`, and each evidence reference's `id` and `collected_at`. Omitted values default to a new random ID or the server's current time, so a retry would no longer be identical: a missing observation `id` creates a duplicate, and a missing time or evidence `id` is rejected as a conflict. A changed immutable observation or evidence payload for an existing identifier returns HTTP 409 without exposing stored payloads, hashes, tokens, digests, or pepper material.
 
 ### Batch ingestion
 
@@ -660,7 +678,7 @@ curl \
 
 Observation listing supports filters for event-time bounds, event class, severity, sensor ID, and an optional source parameter that must match the authenticated collector source. Pagination uses stable keyset ordering by `(event_time, observation_id)` rather than offsets, so observations sharing an event timestamp are not skipped or duplicated. Cursors are opaque continuation state and must be reused with the same filters.
 
-Evidence is visible only through an associated observation that is visible to the collector. The evidence endpoint returns canonical evidence-reference metadata, not raw evidence bytes, and it does not fetch evidence locators. Tenant-wide analyst queries and durable processing-order cursors are future work requiring user authorization and will not use this event-time cursor.
+Evidence is visible only through an associated observation that is visible to the collector. The evidence endpoint returns canonical evidence-reference metadata, not raw evidence bytes, and it does not fetch evidence locators. Tenant-wide reads are for operators, through the [entity and relationship](#entity-and-relationship-http-api) and [Attack Scene](#attack-scene-http-api) APIs, not this collector-scoped readback.
 
 ## Raw evidence content
 
@@ -702,7 +720,7 @@ with the database.
 
 ## Durable processing order
 
-Every committed observation receives an internal global ingest sequence. This sequence is a safe processing order for Correlis-managed consumers, not source event time. Sequence assignment is transactional with observation and evidence persistence, and Correlis serializes allocation through a singleton database row so allocation order cannot race ahead of commit order. Rolled-back writes do not become visible and do not leave durable cursor gaps. Collector APIs do not expose the global sequence, and existing observation list pagination remains event-time based. Future projectors will consume this durable sequence as their processing boundary.
+Every committed observation receives an internal global ingest sequence. This sequence is a safe processing order for Correlis-managed consumers, not source event time. Sequence assignment is transactional with observation and evidence persistence, and Correlis serializes allocation through a singleton database row so allocation order cannot race ahead of commit order. Rolled-back writes do not become visible and do not leave durable cursor gaps. Collector APIs do not expose the global sequence, and existing observation list pagination remains event-time based. Projectors consume this durable sequence as their processing boundary.
 
 ## Projection checkpoints
 
@@ -747,7 +765,7 @@ Events are emitted in deterministic durable sequence order. `observation` events
 
 The stream uses bounded database scans and writes events directly to the HTTP response without a background broker, queue, Redis, Kafka, or fan-out publisher. Connection limits are enforced per API process globally and per collector. Long-lived streams periodically recheck credential and collector status, closing the stream if a credential is revoked or expired, a collector is disabled, or its source changes.
 
-Native browser `EventSource` cannot set an `Authorization` header. Browser clients should currently use authenticated `fetch()` streaming or another HTTP client until user-session authentication exists.
+Native browser `EventSource` cannot set an `Authorization` header, so collectors consume this stream with an HTTP client or `fetch()` streaming. (The web app's operator change stream, `/api/v1/tenants/{tenant_id}/events`, uses the browser session cookie instead.)
 
 ### Curl latest
 
