@@ -8,8 +8,9 @@ volume. Ordering produced from it is preserved.
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from correlis_schema import IncidentState, OperationalActionType
 from correlis_store import (
@@ -20,6 +21,7 @@ from correlis_store import (
     AuthenticatedOperatorPrincipal,
     EntityRepository,
     IdempotencyKeyReused,
+    ObservationPageAnchor,
     OperatorRole,
     OperatorTenantContext,
     ProjectedAttackScene,
@@ -29,12 +31,14 @@ from correlis_store import (
     SceneActionNotApplicable,
     SceneNotFound,
     SceneReviewSummary,
+    SceneSearch,
     get_relationship_reviews,
     get_scene_review_summaries,
     list_scene_actions,
     summarize_scene_reviews,
 )
 from correlis_store.analyst_actions import TriggerDescription, describe_triggers
+from correlis_store.relationship_actions import disputed_relationships_as_of
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -102,6 +106,7 @@ class AttackScenePageMetadata(BaseModel):
     returned: int
     has_more: bool
     next_after_scene_id: str | None
+    next_cursor: str | None = None
 
 
 class AttackSceneListResponse(BaseModel):
@@ -309,16 +314,90 @@ def list_attack_scenes(
     after_scene_id: Annotated[str | None, Query(pattern=SCENE_ID_PATTERN)] = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
     include_withdrawn: Annotated[bool, Query()] = False,
+    q: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    seen_from: Annotated[datetime | None, Query()] = None,
+    seen_to: Annotated[datetime | None, Query()] = None,
+    disputed: Annotated[bool | None, Query()] = None,
+    sort: Annotated[Literal["scene_id", "recent"], Query()] = "scene_id",
+    cursor: Annotated[str | None, Query(max_length=4096)] = None,
 ) -> AttackSceneListResponse:
+    """List scenes, optionally searched and filtered.
+
+    ``q`` matches member entity IDs and labels; ``seen_from``/``seen_to`` keep scenes
+    whose activity overlaps the window; ``disputed`` keeps scenes that do or do not
+    have a rejected or suppressed member relationship. ``sort=recent`` orders by last
+    activity and pages with ``next_cursor``; the default orders by scene ID and pages
+    with ``after_scene_id``.
+    """
+
     settings = request.app.state.settings
     effective_limit = min(limit or settings.query_default_page_size, settings.query_max_page_size)
-    page = AttackSceneRepository(session).list_scene_page(
+    for name, value in (("seen_from", seen_from), ("seen_to", seen_to)):
+        if value is not None and value.tzinfo is None:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_time", "message": f"{name} must include a time zone."},
+            )
+    if seen_from and seen_to and seen_from > seen_to:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_time_window", "message": "seen_from is after seen_to."},
+        )
+    search = SceneSearch(
+        state=state,
+        include_withdrawn=include_withdrawn,
+        text=q.strip() if q and q.strip() else None,
+        seen_from=seen_from,
+        seen_to=seen_to,
+        disputed=disputed,
+        disputed_relationship_ids=(
+            frozenset(
+                disputed_relationships_as_of(
+                    session, tenant_id=ctx.tenant_id, through_ingest_sequence=2**62
+                )
+            )
+            if disputed is not None
+            else frozenset()
+        ),
+        sort=sort,
+    )
+    fingerprint = _search_fingerprint(ctx.tenant_id, projection_version, search)
+    after_last_seen = None
+    if sort == "recent":
+        if after_scene_id is not None:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_cursor", "message": "sort=recent pages with cursor."},
+            )
+        if cursor is not None:
+            try:
+                anchor, cursor_fingerprint = decode_cursor(cursor)
+            except PaginationCursorError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "invalid_cursor", "message": "The cursor is invalid."},
+                ) from exc
+            if cursor_fingerprint != fingerprint:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "cursor_filter_mismatch",
+                        "message": "The cursor belongs to a different search.",
+                    },
+                )
+            after_last_seen, after_scene_id = anchor.event_time, anchor.observation_id
+    elif cursor is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_cursor", "message": "Use after_scene_id with sort=scene_id."},
+        )
+    page = AttackSceneRepository(session).search_scene_page(
         projection_version=projection_version,
         tenant_id=ctx.tenant_id,
-        state=state,
-        after_scene_id=after_scene_id,
+        search=search,
         limit=effective_limit,
-        include_withdrawn=include_withdrawn,
+        after_scene_id=after_scene_id,
+        after_last_seen=after_last_seen,
     )
     summaries = get_scene_review_summaries(
         session,
@@ -326,6 +405,12 @@ def list_attack_scenes(
         tenant_id=ctx.tenant_id,
         scene_ids=[s.scene_id for s in page.items],
     )
+    next_cursor = None
+    if sort == "recent" and page.next_after_last_seen and page.next_after_scene_id:
+        next_cursor = encode_cursor(
+            ObservationPageAnchor(page.next_after_last_seen, page.next_after_scene_id),
+            fingerprint,
+        )
     return AttackSceneListResponse(
         request_id=get_request_id(request),
         tenant_id=ctx.tenant_id,
@@ -334,9 +419,26 @@ def list_attack_scenes(
             limit=effective_limit,
             returned=len(page.items),
             has_more=page.has_more,
-            next_after_scene_id=page.next_after_scene_id,
+            next_after_scene_id=page.next_after_scene_id if sort == "scene_id" else None,
+            next_cursor=next_cursor,
         ),
     )
+
+
+def _search_fingerprint(tenant_id: str, projection_version: str, search: SceneSearch) -> str:
+    payload = {
+        "tenant_id": tenant_id,
+        "projection_version": projection_version,
+        "state": search.state.value if search.state else None,
+        "include_withdrawn": search.include_withdrawn,
+        "text": search.text,
+        "seen_from": search.seen_from.isoformat() if search.seen_from else None,
+        "seen_to": search.seen_to.isoformat() if search.seen_to else None,
+        "disputed": search.disputed,
+        "sort": search.sort,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()
 
 
 @router.get("/scenes/{scene_id}", response_model=AttackSceneReadResponse)

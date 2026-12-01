@@ -69,7 +69,7 @@ function signedIn(role: "viewer" | "analyst") {
       status: 200,
       body: { operator_id: "ada", display_name: "Ada Analyst", tenants: [{ tenant_id: "demo", role }] },
     }),
-    [`GET ${BASE}`]: () => ({
+    [`GET ${BASE}?sort=recent`]: () => ({
       status: 200,
       body: { items: [scene()], page: { limit: 50, returned: 1, has_more: false, next_after_scene_id: null } },
     }),

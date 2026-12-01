@@ -183,7 +183,10 @@ includes it. It currently provides:
 
 - Sign-in through the OIDC flow below, and sign-out.
 - Tenant selection from the operator's grants.
-- Attack Scene lists, filterable by state, with disputed-review badges.
+- Attack Scene lists, newest activity first, with search by entity ID or label and filters for
+  state, review (disputed or not), activity dates (UTC days), and withdrawn scenes. Filters live
+  in the URL (`#/t/<tenant>?q=web-01&review=disputed`), so a filtered view can be bookmarked
+  or shared, and live updates keep refreshing the filtered first page.
 - Scene detail: an attack graph (entities as nodes laid out along the attack chain; observed,
   deterministic, and analyst-disputed edges styled distinctly; every node and edge links to its
   detail page), a timeline of contributing observations marking the ones that changed scene state
@@ -415,12 +418,26 @@ Attack Scenes:
 B=http://localhost:8080/api/v1/tenants/tenant-a/attack-scene-projections/1/scenes
 curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B?state=confirmed&limit=50"
 curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B?after_scene_id=<next_after_scene_id>"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B?q=web-01&disputed=false&sort=recent"
+curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B?sort=recent&cursor=<next_cursor>"
 curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B/<scene-id>"
 curl -H "Authorization: Bearer $CORRELIS_OPERATOR_TOKEN" "$B/<scene-id>/lineage"
 ```
 
-Listing uses `scene_id` keyset pagination bounded by `CORRELIS_QUERY_DEFAULT_PAGE_SIZE` and
-`CORRELIS_QUERY_MAX_PAGE_SIZE`. Lineage returns the same membership identifiers and state
+Listing is bounded by `CORRELIS_QUERY_DEFAULT_PAGE_SIZE` and `CORRELIS_QUERY_MAX_PAGE_SIZE` and
+accepts these filters, which combine:
+
+| Parameter | Keeps scenes that |
+| --- | --- |
+| `state` | are in that incident state |
+| `q` | have a member entity whose ID or label contains the text (case-insensitive; `%` and `_` are literal) |
+| `seen_from`, `seen_to` | were active during the window (`last_seen >= seen_from`, `first_seen <= seen_to`); both need a time zone |
+| `disputed=true\|false` | do or do not have a rejected or suppressed member relationship, by current reviews |
+| `include_withdrawn=true` | adds withdrawn scenes, which are hidden by default |
+
+The default `sort=scene_id` pages with `after_scene_id`. `sort=recent` orders by last activity,
+newest first, and pages with the opaque `next_cursor`, which is bound to the filters it was
+issued for (a cursor reused with different filters returns `422 cursor_filter_mismatch`). Lineage returns the same membership identifiers and state
 transitions as `correlis-admin attack-scenes lineage`, without raw observations, evidence, or
 entity attributes. Responses omit Correlis's global ingest sequence values, because the sequence
 is shared across tenants and would reveal other tenants' ingestion volume; ordering derived from

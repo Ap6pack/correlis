@@ -99,3 +99,5 @@ svg a:hover .edge, svg a:focus .edge { stroke-width: 3; }
 .collector { border-top: 1px solid var(--border); padding: 0.5rem 0; }
 .collector h4 { margin: 0.25rem 0; }
 .collector-disabled, .credential-revoked, .credential-expired { color: var(--danger); }
+.filters { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin: 0.5rem 0 1rem; }
+.filters input[type="search"] { min-width: 14rem; }
