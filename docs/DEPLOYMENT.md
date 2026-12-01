@@ -6,7 +6,9 @@ create: start-up, sign-in paths, evidence download, server push through the prox
 restart under load, and a full backup, destroy, and restore.
 
 Correlis is pre-alpha. Read [Limits](#limits-of-a-single-host-deployment) before you rely on
-it.
+it. New to Correlis? Start with the [user guide](GUIDE.md), which explains what it does and
+lets you try it locally first. Do not deploy with `make try`: its test sign-in page has no
+passwords and exists only for trying Correlis on one computer.
 
 ## What runs
 

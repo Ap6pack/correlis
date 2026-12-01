@@ -17,7 +17,12 @@ property.
 make install
 make test
 make lint
+make web-install web-test     # if you changed web/
+make local-db test-postgres   # if you changed storage, migrations, or SQL
 ```
+
+If your change affects what users see or do, update the [user guide](docs/GUIDE.md) and its
+screenshots (`docs/images/`) as well as the README.
 
 ## Architectural changes
 
