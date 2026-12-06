@@ -74,22 +74,23 @@ def load_env_file(path: Path) -> None:
 
 def preflight():
     from correlis_store import create_database_engine
-    from correlis_store.config import env_or_file
+    from correlis_store.config import env_or_file, explain_database_connection_error
     from sqlalchemy import text
 
     database_url = env_or_file("CORRELIS_DATABASE_URL")
     pepper = env_or_file("CORRELIS_CREDENTIAL_PEPPER")
     if not database_url or not pepper:
         fail("Settings are missing. Run `make local-setup` first (it creates .env).")
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    engine = create_database_engine(database_url)
     try:
-        engine = create_database_engine(database_url)
         with engine.connect() as connection:
             connection.execute(text("select version_num from alembic_version"))
-    except Exception:
-        fail(
-            "PostgreSQL is not reachable or not migrated. Start it with `make local-db` "
-            "(needs Docker running), then try again."
-        )
+    except OperationalError as exc:
+        fail(explain_database_connection_error(database_url, exc))
+    except ProgrammingError:
+        fail("The database is reachable but not set up yet. Run `make local-db`, then try again.")
     if not (ROOT / "web" / "dist" / "index.html").exists():
         fail("The web app is not built. Run `make web-install web-build` (needs Node.js 20+).")
     for port, what in ((API_PORT, "the API"), (IDP_PORT, "the test sign-in server")):

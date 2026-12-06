@@ -95,7 +95,37 @@ check_node() {
     fi
 }
 
+# Before starting Correlis's database container: is its host port already answered by
+# something else, typically a PostgreSQL installed on this computer? Then `localhost`
+# connections would reach that server instead and fail with "password authentication failed".
+check_db_port() {
+    compose_cmd="$1"
+    port="${CORRELIS_DB_PORT:-5432}"
+    if [ -n "$($compose_cmd ps -q --status running postgres 2>/dev/null)" ]; then
+        # Running, but is it reachable from this computer? A container started while the port
+        # was taken can end up with no published port at all (empty PORTS in `docker ps`).
+        if [ -z "$($compose_cmd port postgres 5432 2>/dev/null)" ]; then
+            problem "Correlis's database container is running but not reachable on port $port" \
+                "(\`docker ps\` shows its PORTS column empty). Usually another program, often a" \
+                "PostgreSQL installed on this computer, held the port when it started." \
+                "See what holds it:  sudo ss -ltnp 'sport = :$port'" \
+                "Stop that program (sudo systemctl stop postgresql), then recreate the container:" \
+                "  $compose_cmd down && make try"
+        fi
+        return
+    fi
+    if python3 -c "import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex(('127.0.0.1', $port)) == 0 else 1)" 2>/dev/null; then
+        problem "Port $port is already used by another program on this computer, most likely a" \
+            "PostgreSQL installed outside Correlis. Correlis's own database needs that port." \
+            "See what it is:  sudo ss -ltnp 'sport = :$port'" \
+            "Either stop it while you use Correlis:  sudo systemctl stop postgresql" \
+            "or give Correlis's database another port (55432 here), keeping the other one running:" \
+            "  sed -i 's#@localhost:$port/#@localhost:55432/#' .env && echo CORRELIS_DB_PORT=55432 >> .env"
+    fi
+}
+
 case "$want" in
+    dbport) check_db_port "${2:?usage: $0 dbport <compose command>}" ;;
     docker) check_docker ;;
     node) check_node ;;
     all) check_docker; check_node ;;

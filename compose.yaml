@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: correlis
       POSTGRES_PASSWORD: correlis
     ports:
-      - "5432:5432"
+      - "${CORRELIS_DB_PORT:-5432}:5432"
     volumes:
       - correlis-postgres-data:/var/lib/postgresql/data
     healthcheck:

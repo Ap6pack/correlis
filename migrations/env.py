@@ -4,8 +4,9 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.exc import OperationalError
 
-from correlis_store.config import env_or_file
+from correlis_store.config import env_or_file, explain_database_connection_error
 from correlis_store.models import Base
 
 config = context.config
@@ -41,7 +42,14 @@ def run_migrations_online() -> None:
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
-    with connectable.connect() as connection:
+    try:
+        connection = connectable.connect()
+    except OperationalError as exc:
+        # A short explanation instead of a long traceback for the most common setup problem.
+        raise SystemExit(
+            "\n" + explain_database_connection_error(configuration["sqlalchemy.url"], exc) + "\n"
+        ) from None
+    with connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()
