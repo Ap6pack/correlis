@@ -11,7 +11,8 @@ Correlis is a FastAPI application with a PostgreSQL store, a projector worker, t
 
 - Python 3.11 or newer. Python 3.13 is supported and tested in CI.
 - Docker Engine.
-- Docker Compose v2 (`docker compose`).
+- Docker Compose 2.24 or newer (`docker compose version`). `make doctor` checks all of these
+  and explains how to fix anything missing.
 - GNU Make.
 
 Check the local tools:

@@ -24,16 +24,20 @@ install:
 local-setup: install
 	PYTHONPATH=$(PYTHONPATH) $(PY) scripts/bootstrap_local.py
 
-local-db: db-up
-	@docker compose exec -T postgres sh -c 'until pg_isready -U correlis -d correlis >/dev/null 2>&1; do sleep 1; done'
-	@docker compose exec -T postgres createdb -U correlis correlis_test >/dev/null 2>&1 || true
+# Docker targets ask scripts/check_tools.sh for the Compose command ("docker compose", or the
+# older standalone "docker-compose"); it explains how to fix a missing or stopped Docker.
+local-db:
+	@compose="$$(sh scripts/check_tools.sh docker)" && \
+	  $$compose up -d postgres && \
+	  $$compose exec -T postgres sh -c 'until pg_isready -U correlis -d correlis >/dev/null 2>&1; do sleep 1; done' && \
+	  ($$compose exec -T postgres createdb -U correlis correlis_test >/dev/null 2>&1 || true)
 	$(MAKE) migrate
 
 
 doctor:
 	@$(PYTHON) -c 'import sys; print(sys.version); assert sys.version_info >= (3, 11), "Correlis requires Python 3.11+"'
+	@sh scripts/check_tools.sh all >/dev/null
 	@docker --version
-	@docker compose version
 	@test -f .env || (echo '.env is missing; run make local-setup' && exit 1)
 	@test -x $(PY) || (echo '.venv is missing; run make local-setup' && exit 1)
 	@echo 'Local development prerequisites look available.'
@@ -59,7 +63,11 @@ run:
 
 
 # One command to try Correlis in a browser on this computer (see docs/GUIDE.md).
-try: local-setup local-db
+# Tools are checked first, so a missing Docker or Node.js is explained before anything installs.
+try:
+	@sh scripts/check_tools.sh docker >/dev/null
+	@test -f web/dist/index.html || CORRELIS_SUDO_WARNED=1 sh scripts/check_tools.sh node >/dev/null
+	@CORRELIS_SUDO_WARNED=1 $(MAKE) --no-print-directory local-setup local-db
 	@test -f web/dist/index.html || ($(MAKE) web-install && $(MAKE) web-build)
 	PYTHONPATH=$(PYTHONPATH) $(PY) scripts/try_local.py
 
@@ -99,17 +107,17 @@ image:
 	docker build -t correlis:local .
 
 app-up: image
-	docker compose --profile app up -d --no-build
+	@compose="$$(sh scripts/check_tools.sh docker)" && $$compose --profile app up -d --no-build
 
 app-down:
-	docker compose --profile app down
+	@compose="$$(sh scripts/check_tools.sh docker)" && $$compose --profile app down
 
 db-up:
-	docker compose up -d postgres
+	@compose="$$(sh scripts/check_tools.sh docker)" && $$compose up -d postgres
 
 
 db-down:
-	docker compose down
+	@compose="$$(sh scripts/check_tools.sh docker)" && $$compose down
 
 
 worker:

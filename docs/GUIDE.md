@@ -96,6 +96,7 @@ takes about five minutes the first time, and nothing leaves your computer.
 | --- | --- | --- |
 | Python 3.11 or newer | Runs Correlis | `python3 --version` |
 | Docker, running | Runs the database | `docker info` (should not print an error) |
+| Docker Compose 2.24 or newer | Starts the database container | `docker compose version` |
 | Node.js 20 or newer | Builds the web app once | `node --version` |
 | `make` and `git` | Run the commands below | `make --version` |
 
@@ -392,7 +393,10 @@ Correlis is **pre-alpha**: the core works and is tested, but it is young.
 
 | What you see | What to do |
 | --- | --- |
-| `make try` says Docker is not running or PostgreSQL is not reachable | Start Docker (Docker Desktop on macOS and Windows), wait until it is ready, and run `make try` again. |
+| `make try` says Docker is not running or PostgreSQL is not reachable | Start Docker (`sudo systemctl start docker` on Linux, Docker Desktop on macOS and Windows), wait until it is ready, and run `make try` again. |
+| `unknown shorthand flag: 'd' in -d`, or `make try` says Docker Compose is missing or too old | Docker Compose is not installed. If your package manager has no `docker-compose-plugin` ("Unable to locate package"), install Docker's official plugin for your user, with no sudo needed: `mkdir -p ~/.docker/cli-plugins`, then `curl -fSL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m) -o ~/.docker/cli-plugins/docker-compose`, then `chmod +x ~/.docker/cli-plugins/docker-compose`. Check with `docker compose version`. |
+| `permission denied` talking to Docker | Your user may not use Docker yet: `sudo usermod -aG docker $USER`, then log out and back in. Avoid running `make try` with `sudo`. |
+| You ran `make try` with `sudo` once, and now see `Permission denied` or pip warnings such as `Failed to remove contents in a temporary directory` | Files were created as root. Give them back to your user: `sudo chown -R $USER: .venv .env .data web/node_modules web/dist ~/.cache/pip` (ignore "No such file" for any that do not exist), then run `make try` without `sudo`. |
 | `Port 8080 ... is already in use` | Another program, or an earlier Correlis, uses that port. Stop it (or close the other terminal running Correlis) and try again. |
 | `The web app is not built` | Run `make web-install web-build`. It needs Node.js 20 or newer. |
 | The browser says the page cannot be reached | Correlis is not running: check the terminal where you ran `make try`. |
