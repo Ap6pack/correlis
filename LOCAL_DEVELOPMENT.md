@@ -299,8 +299,17 @@ configured and migrated database.
 
 ### Port 5432 is already in use
 
-Stop the other PostgreSQL service or change the host-side Compose port and both
-database URLs in `.env`.
+Another PostgreSQL on this computer holds the port; `make local-db` detects it and stops. Either
+stop it (`sudo systemctl stop postgresql`), or give Correlis's database another port and keep
+the other one running:
+
+```bash
+sed -i 's#@localhost:5432/#@localhost:55432/#' .env && echo CORRELIS_DB_PORT=55432 >> .env
+docker compose down && make local-db
+```
+
+`CORRELIS_DB_PORT` sets the host port Compose publishes; both database URLs in `.env` must use
+the same port.
 
 ### Port 8080 is already in use
 

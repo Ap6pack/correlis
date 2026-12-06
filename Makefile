@@ -28,6 +28,7 @@ local-setup: install
 # older standalone "docker-compose"); it explains how to fix a missing or stopped Docker.
 local-db:
 	@compose="$$(sh scripts/check_tools.sh docker)" && \
+	  CORRELIS_SUDO_WARNED=1 sh scripts/check_tools.sh dbport "$$compose" && \
 	  $$compose up -d postgres && \
 	  $$compose exec -T postgres sh -c 'until pg_isready -U correlis -d correlis >/dev/null 2>&1; do sleep 1; done' && \
 	  ($$compose exec -T postgres createdb -U correlis correlis_test >/dev/null 2>&1 || true)
