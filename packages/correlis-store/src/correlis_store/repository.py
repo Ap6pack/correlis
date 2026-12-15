@@ -15,6 +15,7 @@ from .errors import (
     ObservationSequenceInvariantError,
 )
 from .hashing import canonical_model_json, canonical_model_sha256
+from .ingest_defaults import ServerDefaulted
 from .models import (
     EvidenceRefRecord,
     ObservationEvidenceRecord,
@@ -54,15 +55,34 @@ class ObservationRepository:
         finally:
             session.close()
 
-    def put(self, observation: Observation) -> WriteDisposition:
-        return self.put_with_result(observation).disposition
+    def put(
+        self, observation: Observation, *, server_defaulted: ServerDefaulted | None = None
+    ) -> WriteDisposition:
+        return self.put_with_result(observation, server_defaulted=server_defaulted).disposition
 
-    def put_with_result(self, observation: Observation) -> ObservationWriteResult:
+    def put_with_result(
+        self, observation: Observation, *, server_defaulted: ServerDefaulted | None = None
+    ) -> ObservationWriteResult:
+        """Store an observation once; an identical resend reports ``EXISTING``.
+
+        ``server_defaulted`` names times the server stamped because the collector left them
+        out (see ``apply_ingest_defaults``). Their stored values are reused before comparing,
+        so a retry of such an observation is recognised instead of conflicting. A concurrent
+        first write is retried once, which then sees the stored values.
+        """
+
+        adopt = server_defaulted is not None and server_defaulted.any
         retry_after_integrity_error = False
+        retried_conflict = False
         while True:
             with self._session_scope() as session:
                 try:
-                    result = self._put_with_session(session, observation)
+                    candidate = (
+                        self._adopt_stored_defaults(session, observation, server_defaulted)
+                        if adopt
+                        else observation
+                    )
+                    result = self._put_with_session(session, candidate)
                     session.commit()
                     return result
                 except IntegrityError:
@@ -70,9 +90,48 @@ class ObservationRepository:
                     if retry_after_integrity_error:
                         raise
                     retry_after_integrity_error = True
+                except ImmutableRecordConflict:
+                    session.rollback()
+                    # A concurrent first write can commit between reading the stored values
+                    # and comparing; one fresh attempt reuses them. A real conflict repeats.
+                    if not adopt or retried_conflict:
+                        raise
+                    retried_conflict = True
                 except Exception:
                     session.rollback()
                     raise
+
+    @staticmethod
+    def _adopt_stored_defaults(
+        session: Session, observation: Observation, defaulted: ServerDefaulted
+    ) -> Observation:
+        tenant_id = observation.tenant_id
+        update: dict[str, object] = {}
+        if defaulted.ingest_time:
+            stored = session.get(
+                ObservationRecord, {"tenant_id": tenant_id, "observation_id": observation.id}
+            )
+            if stored is not None:
+                update["ingest_time"] = Observation.model_validate(stored.payload_json).ingest_time
+        if defaulted.evidence_collected_at:
+            evidence = list(observation.evidence)
+            for index in sorted(defaulted.evidence_collected_at):
+                if index >= len(evidence):
+                    continue
+                ref = evidence[index]
+                stored_ref = session.get(
+                    EvidenceRefRecord, {"tenant_id": tenant_id, "evidence_id": ref.id}
+                )
+                if stored_ref is not None:
+                    evidence[index] = ref.model_copy(
+                        update={
+                            "collected_at": EvidenceRef.model_validate(
+                                stored_ref.payload_json
+                            ).collected_at
+                        }
+                    )
+            update["evidence"] = evidence
+        return observation.model_copy(update=update) if update else observation
 
     def _put_with_session(
         self, session: Session, observation: Observation

@@ -11,6 +11,7 @@ from correlis_store import (
     ImmutableRecordConflict,
     ObservationRepository,
     WriteDisposition,
+    apply_ingest_defaults,
 )
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -145,10 +146,10 @@ def ingest_observation(
     ontology_registry: Annotated[OntologyRegistry, Depends(get_ontology_registry)],
 ) -> SingleIngestionResponse:
     request_id = get_request_id(request)
-    trusted = _scope_check(observation, principal)
+    trusted, defaulted = apply_ingest_defaults(_scope_check(observation, principal))
     try:
         ontology_registry.validate_observation(trusted)
-        disposition = ObservationRepository(session).put(trusted)
+        disposition = ObservationRepository(session).put(trusted, server_defaulted=defaulted)
     except OntologyValidationError as exc:
         raise _ontology_error(exc) from exc
     except ImmutableRecordConflict as exc:
@@ -217,18 +218,18 @@ def ingest_observation_batch(
         )
     trusted_items = []
     for index, observation in enumerate(batch.observations):
-        trusted = _scope_check(observation, principal, index)
+        trusted, defaulted = apply_ingest_defaults(_scope_check(observation, principal, index))
         try:
             ontology_registry.validate_observation(trusted)
         except OntologyValidationError as exc:
             raise _ontology_error(exc, index) from exc
-        trusted_items.append(trusted)
+        trusted_items.append((trusted, defaulted))
     results: list[BatchItemResult] = []
     counts = {"created": 0, "existing": 0, "conflict": 0}
     repo = ObservationRepository(session)
-    for index, trusted in enumerate(trusted_items):
+    for index, (trusted, defaulted) in enumerate(trusted_items):
         try:
-            disposition = repo.put(trusted).value
+            disposition = repo.put(trusted, server_defaulted=defaulted).value
             counts[disposition] += 1
             results.append(
                 BatchItemResult(index=index, observation_id=trusted.id, disposition=disposition)

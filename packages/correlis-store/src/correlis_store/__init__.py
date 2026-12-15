@@ -143,6 +143,11 @@ from .evidence_content import (
     normalize_sha256,
 )
 from .hashing import canonical_model_sha256
+from .ingest_defaults import (
+    ServerDefaulted,
+    apply_ingest_defaults,
+    derive_evidence_id,
+)
 from .observation_queries import (
     ObservationPageAnchor,
     ObservationQueryFilters,
@@ -488,6 +493,9 @@ __all__ = [
     "SceneChange",
     "SceneChangeTracker",
     "TenantChangeFeed",
+    "ServerDefaulted",
+    "apply_ingest_defaults",
+    "derive_evidence_id",
     "SceneSearch",
     "SceneSearchPage",
     "CollectorAdminEvent",

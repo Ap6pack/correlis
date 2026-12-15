@@ -319,18 +319,15 @@ script, send observations to its API in Correlis's own format. In outline:
      -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
      -d '{
        "id": "my-ids-0001", "tenant_id": "demo", "source": "my-ids",
-       "event_time": "2026-07-18T15:00:00Z", "ingest_time": "2026-07-18T15:00:02Z",
-       "sensor_id": "my-ids:edge-1",
+       "event_time": "2026-07-18T15:00:00Z", "sensor_id": "my-ids:edge-1",
        "event_class": "network_activity", "activity": "exploit_attempt",
        "severity": "high", "confidence": 0.9,
        "subject": {"id": "ip:192.0.2.10", "type": "ip_address", "label": "192.0.2.10"},
        "object": {"id": "asset:web-01", "type": "asset", "label": "Public Web Server"},
        "relationship": "targeted",
        "evidence": [{
-         "id": "my-ids-0001-raw", "type": "raw_event", "source": "my-ids",
-         "locator": "my-ids://alerts/0001",
-         "sha256": "9f2b8c1e3d4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c",
-         "collected_at": "2026-07-18T15:00:01Z"
+         "type": "raw_event", "source": "my-ids", "locator": "my-ids://alerts/0001",
+         "sha256": "9f2b8c1e3d4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c"
        }]
      }'
    ```
@@ -345,12 +342,13 @@ script, send observations to its API in Correlis's own format. In outline:
    - Every observation needs at least one **evidence** entry pointing at the raw data it came
      from, with that data's SHA-256 fingerprint. This is how Correlis keeps every conclusion
      traceable.
-   - Observations never change. Sending exactly the same observation again (same `id`, same
-     content) answers `200` with `"disposition": "existing"`, so retrying after a network
-     error is safe, as long as you always include `id`, `ingest_time`, and each evidence
-     entry's `id` and `collected_at`. If you leave them out, Correlis fills in a new random ID
-     or the current time, so a retry is no longer identical: it is refused with `409`, or,
-     without an `id`, stored twice.
+   - Observations never change. Sending the same observation again answers `200` with
+     `"disposition": "existing"`, so retrying after a network error is always safe.
+   - `id`, `ingest_time`, and each evidence entry's `id` and `collected_at` are optional. If
+     you leave out `id`, Correlis derives one from the observation's content (it starts with
+     `obs-`), so the same observation always gets the same id; two events that are identical
+     in every field are treated as one. Left-out times are set when Correlis first receives
+     the observation and kept on retries. Send your own `id` if your tool already has one.
    - Sending a *different* observation with an `id` that was already used is refused with
      `409`. Give every observation its own `id`.
 
