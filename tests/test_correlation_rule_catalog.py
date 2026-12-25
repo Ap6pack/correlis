@@ -8,6 +8,7 @@ from correlis_store import (
     COR_SEQ_003,
     CORRELATION_RULESET_V2,
     CORRELATION_RULESET_V3,
+    CORRELATION_RULESET_V4,
     CorrelationRuleCatalog,
     CorrelationRuleDefinition,
     CorrelationRuleRegistry,
@@ -36,6 +37,8 @@ EXPECTED_V1_MANIFEST = {
 }
 EXPECTED_V1_MANIFEST_SHA256 = "10268cfa7db0510e60fa14049a9d1227cab19cd164e044d643236e5a9d3f93e9"
 EXPECTED_V2_MANIFEST_SHA256 = "4afce9cd2588b149a028591d3acbe89b01adf6367be91dc61c7d53d2c26e5f6d"
+EXPECTED_V3_MANIFEST_SHA256 = "4a33c1500e15b4523da1cbbbea4402a7e1cf8aadd31e532d9148029b3a0d0329"
+EXPECTED_V4_MANIFEST_SHA256 = "3f538a9db3aa139f7bbc760a32bd55977e008ac023056a68411307b901c4915a"
 
 
 def _registry(name: str, version: str) -> CorrelationRuleRegistry:
@@ -78,12 +81,13 @@ def test_duplicate_registry_identity_fails_and_listing_order_is_deterministic():
         CorrelationRuleCatalog((one, _registry("catalog-test", "1")))
 
 
-def test_builtin_catalog_contains_versions_one_two_and_three_in_order():
+def test_builtin_catalog_contains_versions_one_to_four_in_order():
     registries = BUILTIN_CORRELATION_RULE_CATALOG.list()
     assert [(r.name, r.version) for r in registries] == [
         ("correlis-sequence", "1"),
         ("correlis-sequence", "2"),
         ("correlis-sequence", "3"),
+        ("correlis-sequence", "4"),
     ]
     v1 = resolve_correlation_rule_registry("correlis-sequence", "1")
     v2 = resolve_correlation_rule_registry("correlis-sequence", "2")
@@ -112,6 +116,16 @@ def test_builtin_catalog_contains_versions_one_two_and_three_in_order():
         "COR-SEQ-003",
     ]
     assert [r["evaluation_order"] for r in v3.manifest()["rules"]] == [100, 200, 300]
+    v4 = resolve_correlation_rule_registry("correlis-sequence", "4")
+    assert v4 is CORRELATION_RULESET_V4
+    assert v3.manifest_sha256() == EXPECTED_V3_MANIFEST_SHA256
+    assert v4.manifest_sha256() == EXPECTED_V4_MANIFEST_SHA256
+    assert {d.rule_version for d in v3.definitions()} == {"1"}
+    assert [(d.rule_id, d.rule_version) for d in v4.definitions()] == [
+        ("COR-SEQ-001", "2"),
+        ("COR-SEQ-002", "2"),
+        ("COR-SEQ-003", "2"),
+    ]
     assert COR_SEQ_003.rule_id == "COR-SEQ-003"
 
 

@@ -349,6 +349,10 @@ script, send observations to its API in Correlis's own format. In outline:
      `obs-`), so the same observation always gets the same id; two events that are identical
      in every field are treated as one. Left-out times are set when Correlis first receives
      the observation and kept on retries. Send your own `id` if your tool already has one.
+   - `outcome` is optional and says what came of the event: `attempted`, `blocked` (stopped or
+     failed), `succeeded`, or `unknown`. Send it whenever your tool knows. An event without an
+     outcome counts as an attempt, not a success. The example data's tenant still uses the older
+     rules, which ignore outcomes; see [section 8](#8-what-to-expect-today).
    - Sending a *different* observation with an `id` that was already used is refused with
      `409`. Give every observation its own `id`.
 
@@ -377,6 +381,13 @@ Correlis is **pre-alpha**: the core works and is tested, but it is young.
   3. a compromised machine authenticating to another machine → **moved laterally to**.
 
   Attacks that do not match these, such as phishing with no exploit, do not form scenes yet.
+- **Outcomes count only if you choose the newer rules.** Rule set 4 uses the same three rules but
+  acts only on events reported with `"outcome": "succeeded"`: a blocked exploit, a blocked
+  program, or a failed login never becomes *exploited*, *compromised*, or *moved laterally to*.
+  Fewer scenes appear until your tools send outcomes. Rule sets 1 to 3, including the one behind
+  the `make try` example, do not look at outcomes, so there a blocked exploit attempt still shows
+  as *exploited*. The README explains
+  [how to switch](../README.md#outcome-aware-rules).
 - **No connectors yet.** You send data in Correlis's format yourself (section 7).
 - **No AI.** Nothing is guessed. That keeps results checkable, but Correlis will not spot
   patterns its rules do not describe.

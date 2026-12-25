@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .attack_scene_policy import (
     BUILTIN_ATTACK_SCENE_POLICY_NAME,
-    DEFAULT_ATTACK_SCENE_POLICY_VERSION,
+    default_attack_scene_policy_version,
+    policy_recognizes_ruleset,
     resolve_attack_scene_policy,
 )
 from .attack_scene_projection import AttackSceneProjectionConfig, attack_scene_projector_identity
@@ -73,21 +74,13 @@ class AttackSceneProjectionRepository:
         relationship_projection_version: str,
         correlation_projection_version: str,
         policy_name: str = BUILTIN_ATTACK_SCENE_POLICY_NAME,
-        policy_version: str = DEFAULT_ATTACK_SCENE_POLICY_VERSION,
+        policy_version: str | None = None,
     ) -> AttackSceneProjectionConfig:
+        """Register a scene version; without a policy version, use the one for its ruleset."""
+
         identity = attack_scene_projector_identity(projection_version)
-        policy = resolve_attack_scene_policy(policy_name, policy_version)
-        manifest = deepcopy(policy.manifest)
-        manifest_hash = policy.manifest_sha256()
-        expected = (
-            entity_projection_version,
-            relationship_projection_version,
-            correlation_projection_version,
-            policy_name,
-            policy_version,
-            manifest_hash,
-            manifest,
-        )
+        if policy_version is not None:
+            resolve_attack_scene_policy(policy_name, policy_version)
         with self._session_scope() as session:
             try:
                 for name, version, label in (
@@ -117,6 +110,28 @@ class AttackSceneProjectionRepository:
                     raise ProjectorStateConflict(
                         "correlation configuration uses a different relationship graph"
                     )
+                if policy_version is None:
+                    policy_version = default_attack_scene_policy_version(
+                        correlation.rule_manifest_json
+                    )
+                policy = resolve_attack_scene_policy(policy_name, policy_version)
+                manifest = deepcopy(policy.manifest)
+                manifest_hash = policy.manifest_sha256()
+                if not policy_recognizes_ruleset(manifest, correlation.rule_manifest_json):
+                    raise ProjectorStateConflict(
+                        f"attack scene policy {policy_name}/{policy_version} does not recognize "
+                        f"the rules of {correlation.ruleset_name}/{correlation.ruleset_version}, "
+                        "so it would never produce a scene"
+                    )
+                expected = (
+                    entity_projection_version,
+                    relationship_projection_version,
+                    correlation_projection_version,
+                    policy_name,
+                    policy_version,
+                    manifest_hash,
+                    manifest,
+                )
                 existing = session.get(
                     AttackSceneProjectionConfigRecord,
                     {"projector_name": identity.name, "projection_version": identity.version},

@@ -28,6 +28,36 @@ An observation may directly state a relationship when the source telemetry
 supports it. For example, a process-start event can directly state that a
 process `RUNS_ON` an asset.
 
+### Outcome
+
+`outcome` is optional and records what the source tool says came of the activity:
+
+| Value | Meaning |
+| --- | --- |
+| `attempted` | It was tried; the tool does not say it worked. |
+| `blocked` | It was stopped or failed, such as a blocked exploit or a rejected login. |
+| `succeeded` | The tool reports that it worked. |
+| `unknown` | The tool cannot tell. |
+
+An observation without an outcome is treated as an attempt, never as a success. The canonical
+model does not guess an outcome from `activity`, `severity`, or `attributes`; collectors map
+their tool's own result to one of these values.
+
+`exploited`, `compromised`, and `moved_laterally_to` state that something worked, so a direct
+relationship of those types is rejected when it comes with any outcome other than `succeeded`.
+Without an outcome it is still accepted, as before, and remains an explicit claim by the source.
+Other relationship types are not checked: report a failed login with `targeted` or no
+relationship rather than `authenticated_to`.
+
+Outcomes affect correlation only under `correlis-sequence/4` and later (see "Correlation
+projection configuration").
+
+Compatibility: the field needs no migration. It is left out of the serialized observation when
+absent, so stored payload hashes, derived `obs-` IDs, and retries of older observations are
+unchanged. An outcome is part of the immutable observation: a result learned later is a new
+observation with its own ID. Releases from before this field reject it on ingest and cannot
+read stored observations that carry it, so rolling back past it requires the pre-upgrade backup.
+
 ## Entity
 
 An entity is a stable identity in the operational model. Initial entity types
@@ -328,7 +358,7 @@ Migration `0006_relationship_projection` adds `relationships`, `relationship_obs
 
 `correlation_projection_configs` stores durable configuration for the reserved `correlation-projection` projector. The table is keyed by `(projector_name, projection_version)` and references the matching projector checkpoint, so every stored configuration has a checkpoint. It also references `(relationship_projector_name, relationship_projection_version)` in `projector_checkpoints`, requiring the source `relationship-projection` graph version to exist before correlation configuration can be registered.
 
-The configuration records the ruleset name and version, the immutable rule manifest JSON, its SHA-256 hash, and ontology metadata. Built-in rulesets are immutable: `correlis-sequence/1` contains `COR-SEQ-001`, `correlis-sequence/2` adds `COR-SEQ-002`, and `correlis-sequence/3` adds `COR-SEQ-003`, in evaluation order. Each stored configuration binds exactly one ruleset version and never upgrades automatically. Manifests are deterministic and contain no timestamps, source code, environment values, executable content, or generated AI output. The configuration table itself stores no relationships, lineage, or scenes; the correlation projector writes those.
+The configuration records the ruleset name and version, the immutable rule manifest JSON, its SHA-256 hash, and ontology metadata. Built-in rulesets are immutable: `correlis-sequence/1` contains `COR-SEQ-001`, `correlis-sequence/2` adds `COR-SEQ-002`, `correlis-sequence/3` adds `COR-SEQ-003`, in evaluation order. `correlis-sequence/4` contains version `2` of the same three rules, which derive only from a trigger observation whose `outcome` is `succeeded`; versions 1 to 3 ignore outcomes. Each stored configuration binds exactly one ruleset version and never upgrades automatically. Manifests are deterministic and contain no timestamps, source code, environment values, executable content, or generated AI output. The configuration table itself stores no relationships, lineage, or scenes; the correlation projector writes those.
 
 ## Correlation derivation lineage
 
@@ -344,12 +374,17 @@ Relationship lineage reads now include immutable derivation, support, and eviden
 
 Migration `0011_attack_scene_config` adds `attack_scene_projection_configs`, an immutable per-projector-version binding to exact
 entity, relationship, and correlation projection versions and the stored manifest and
-SHA-256 of `correlis-root-chain/1`. Its checkpoint and configuration are registered
+SHA-256 of a `correlis-root-chain` policy. Its checkpoint and configuration are registered
 atomically. Multiple scene versions may read the same source graph.
 
 Migration `0015_attack_scene_withdrawal` adds nullable `withdrawn_at` and `withdrawn_reason`
 to `attack_scenes` (set together or not at all). Policy v2 projections set them when analysts
 dispute a scene's root or every derivation of it, and clear them when the dispute is lifted.
+
+A policy names the exact rule versions it recognizes. Policies v1 and v2 recognize version `1`
+of the rules (`correlis-sequence/1` to `/3`); policy v3 is v2 for version `2` of the rules
+(`correlis-sequence/4`). Registration picks the policy for the correlation ruleset by default and
+refuses a policy that does not recognize it, because that pair could never produce a scene.
 
 Policy v1 roots IDs in deterministic `COR-SEQ-001` `exploited` relationships;
 `COR-SEQ-002` and `COR-SEQ-003` join through derivation lineage, including legitimate
