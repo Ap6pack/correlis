@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from correlis_schema import RelationshipType
 
@@ -190,11 +190,55 @@ CORRELATION_RULESET_V3 = CorrelationRuleRegistry(
 )
 
 
+# Version 2 of each rule derives only from a trigger whose outcome is "succeeded". An observation
+# without an outcome is treated as an attempt, so it never proves that anything worked.
+COR_SEQ_001_V2 = replace(
+    COR_SEQ_001,
+    rule_version="2",
+    description=(
+        "Derives exploitation from exploit activity reported as succeeded against an entity "
+        "with a prior observed vulnerability."
+    ),
+)
+
+
+COR_SEQ_002_V2 = replace(
+    COR_SEQ_002,
+    rule_version="2",
+    description=(
+        "Correlates suspicious process execution reported as succeeded with a prior exploit "
+        "against the same target."
+    ),
+)
+
+
+COR_SEQ_003_V2 = replace(
+    COR_SEQ_003,
+    rule_version="2",
+    description=(
+        "Correlates authentication reported as succeeded from a previously compromised entity "
+        "to another entity."
+    ),
+)
+
+
+CORRELATION_RULESET_V4 = CorrelationRuleRegistry(
+    name=BUILTIN_CORRELATION_RULESET_NAME,
+    version="4",
+    definitions=(
+        COR_SEQ_001_V2,
+        COR_SEQ_002_V2,
+        COR_SEQ_003_V2,
+    ),
+)
+
+
 BUILTIN_CORRELATION_RULE_CATALOG = CorrelationRuleCatalog(
     (
         BUILTIN_CORRELATION_RULES,
         CORRELATION_RULESET_V2,
         CORRELATION_RULESET_V3,
+        CORRELATION_RULESET_V4,
     )
 )
 

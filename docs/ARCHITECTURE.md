@@ -330,12 +330,27 @@ The correlation package includes a pure evaluator for `COR-SEQ-003`, which corre
 
 The evaluator is intentionally side-effect free and returns an immutable candidate or `None`. `correlis-sequence/3` registers it in fixed durable dispatch; the correlation projector then persists valid candidates and lineage atomically. Active ruleset versions 1 and 2 remain unchanged and continue to execute only their original rules.
 
+## Outcome-aware rules
+
+`correlis-sequence/4` registers version `2` of `COR-SEQ-001`, `COR-SEQ-002`, and `COR-SEQ-003`.
+Each applies the version `1` match and additionally requires the trigger observation's `outcome`
+to be `succeeded`. Attempted, blocked, unknown, and absent outcomes derive nothing, so a blocked
+exploit is not `exploited`, a blocked process is not a compromise, and a failed login is not
+lateral movement. Those observations still build entities and observed relationships.
+
+The rule is about the trigger. Supporting relationships keep their version `1` meaning: a
+relationship a source states directly, such as an observed `exploited` edge, still supports
+`COR-SEQ-002`. Evaluators are dispatched by exact rule ID and version, so rulesets 1 to 3 keep
+executing version `1` and ignore outcomes.
+
 ## Durable Attack Scene policy foundation
 
 The reserved `attack-scene-projection` configuration pins an entity graph, relationship
 graph, correlation projection, and exact immutable policy. The built-in policy is
 `correlis-root-chain/1`, and `correlis-root-chain/2` (the default) adds review pruning
-described below. Both: deterministic `COR-SEQ-001` `exploited` relationships are the
+described below. `correlis-root-chain/3` is `/2` for the version `2` rules of
+`correlis-sequence/4`, and is the default for that ruleset; registration refuses a policy that
+does not recognize the ruleset. All: deterministic `COR-SEQ-001` `exploited` relationships are the
 only automatic roots and supply deterministic root-based scene identities. Deterministic
 `COR-SEQ-002` and `COR-SEQ-003` relationships join via derivation-support lineage. A
 relationship may therefore belong to multiple rooted scenes, which are not automatically

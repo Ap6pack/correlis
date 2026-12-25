@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session
 
 from .attack_scene_policy import (
     AttackScenePolicyNotFound,
+    policy_joining_rules,
     policy_prunes_disputed,
+    policy_root_rule,
     resolve_attack_scene_policy,
 )
 from .attack_scene_projection import (
@@ -109,16 +111,12 @@ class AttackSceneWithdrawal:
 class AttackSceneMembershipPlanner:
     """Reconstruct attack-scene membership solely from bounded durable lineage."""
 
-    _ROOT = ("COR-SEQ-001", "1", "exploited")
-    _JOINING = {
-        ("COR-SEQ-002", "1", "compromised"),
-        ("COR-SEQ-003", "1", "moved_laterally_to"),
-    }
-
     def __init__(self, session: Session, config: AttackSceneProjectionConfig) -> None:
         self._session = session
         self._config = config
         self._validate_config()
+        self._root = policy_root_rule(config.policy_manifest)
+        self._joining = policy_joining_rules(config.policy_manifest)
         self.prunes_disputed = policy_prunes_disputed(config.policy_manifest)
         self._disputed_cache: dict[tuple[str, int], dict[str, RelationshipReviewStatus]] = {}
 
@@ -198,14 +196,14 @@ class AttackSceneMembershipPlanner:
                 RelationshipRecord.projection_version
                 == self._config.relationship_projection_version,
                 RelationshipRecord.tenant_id == tenant_id,
-                RelationshipRecord.relationship_type == self._ROOT[2],
+                RelationshipRecord.relationship_type == self._root[2],
                 RelationshipRecord.provenance == "deterministic",
-                RelationshipRecord.rule_id == self._ROOT[0],
-                RelationshipRecord.rule_version == self._ROOT[1],
+                RelationshipRecord.rule_id == self._root[0],
+                RelationshipRecord.rule_version == self._root[1],
                 RelationshipDerivationRecord.correlation_projection_version
                 == self._config.correlation_projection_version,
-                RelationshipDerivationRecord.rule_id == self._ROOT[0],
-                RelationshipDerivationRecord.rule_version == self._ROOT[1],
+                RelationshipDerivationRecord.rule_id == self._root[0],
+                RelationshipDerivationRecord.rule_version == self._root[1],
                 RelationshipDerivationRecord.trigger_ingest_sequence <= through_ingest_sequence,
             )
             .distinct()
@@ -217,7 +215,7 @@ class AttackSceneMembershipPlanner:
         roots = tuple(self._session.scalars(statement).all())
         for root_id in roots:
             for derivation in self._derivations(
-                tenant_id, root_id, through_ingest_sequence, self._ROOT[:2]
+                tenant_id, root_id, through_ingest_sequence, self._root[:2]
             ):
                 self._validate_trigger_lineage(tenant_id, derivation)
         return roots
@@ -272,10 +270,10 @@ class AttackSceneMembershipPlanner:
     ) -> AttackScenePlan | AttackSceneWithdrawal | None:
         self._require_dependencies(through_ingest_sequence)
         relationship = self._relationship(tenant_id, root_relationship_id)
-        if relationship is None or not self._matches(relationship, self._ROOT):
+        if relationship is None or not self._matches(relationship, self._root):
             return None
         root_derivations = self._derivations(
-            tenant_id, root_relationship_id, through_ingest_sequence, self._ROOT[:2]
+            tenant_id, root_relationship_id, through_ingest_sequence, self._root[:2]
         )
         if not root_derivations:
             return None
@@ -312,7 +310,7 @@ class AttackSceneMembershipPlanner:
             support_id = queue.popleft()
             candidates = self._reverse_derivations(tenant_id, support_id, through_ingest_sequence)
             for derived, derivation in candidates:
-                if not self._matches(derived, self._JOINING):
+                if not self._matches(derived, self._joining):
                     continue
                 if (derivation.rule_id, derivation.rule_version) != (
                     derived.rule_id,

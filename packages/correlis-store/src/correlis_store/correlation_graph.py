@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from correlis_ontology import CORE_ONTOLOGY, OntologyValidationError
 from correlis_schema import (
     EntityRef,
     EntityType,
     EventClass,
+    ObservationOutcome,
     ProvenanceClass,
     RelationshipType,
 )
@@ -15,7 +18,16 @@ from .correlation_evaluation import (
     CorrelationRelationshipFact,
     DerivedRelationshipCandidate,
 )
-from .correlation_rules import COR_SEQ_001, COR_SEQ_002, COR_SEQ_003, CorrelationRuleRegistry
+from .correlation_rules import (
+    COR_SEQ_001,
+    COR_SEQ_001_V2,
+    COR_SEQ_002,
+    COR_SEQ_002_V2,
+    COR_SEQ_003,
+    COR_SEQ_003_V2,
+    CorrelationRuleDefinition,
+    CorrelationRuleRegistry,
+)
 from .models import (
     ObservationEvidenceRecord,
     RelationshipObservationRecord,
@@ -397,10 +409,38 @@ def evaluate_cor_seq_002(
     )
 
 
+def _requires_success(evaluator, rule: CorrelationRuleDefinition):
+    """Version 2 of a rule: the version 1 match, only for a trigger that succeeded.
+
+    An absent outcome is an attempt, so only an explicit ``succeeded`` derives anything.
+    """
+
+    def evaluate(
+        graph: CorrelationGraphReader,
+        item: SequencedObservation,
+        *,
+        relationship_projection_version: str,
+    ) -> DerivedRelationshipCandidate | None:
+        if item.observation.outcome != ObservationOutcome.SUCCEEDED:
+            return None
+        candidate = evaluator(
+            graph, item, relationship_projection_version=relationship_projection_version
+        )
+        return candidate and replace(candidate, rule_version=rule.rule_version)
+
+    return evaluate
+
+
 _BUILTIN_EVALUATORS = {
-    "COR-SEQ-001": evaluate_cor_seq_001,
-    "COR-SEQ-002": evaluate_cor_seq_002,
-    "COR-SEQ-003": evaluate_cor_seq_003,
+    (rule.rule_id, rule.rule_version): evaluator
+    for rule, evaluator in (
+        (COR_SEQ_001, evaluate_cor_seq_001),
+        (COR_SEQ_002, evaluate_cor_seq_002),
+        (COR_SEQ_003, evaluate_cor_seq_003),
+        (COR_SEQ_001_V2, _requires_success(evaluate_cor_seq_001, COR_SEQ_001_V2)),
+        (COR_SEQ_002_V2, _requires_success(evaluate_cor_seq_002, COR_SEQ_002_V2)),
+        (COR_SEQ_003_V2, _requires_success(evaluate_cor_seq_003, COR_SEQ_003_V2)),
+    )
 }
 
 
@@ -413,10 +453,11 @@ def evaluate_correlation_rules(
 ) -> tuple[DerivedRelationshipCandidate, ...]:
     candidates: list[DerivedRelationshipCandidate] = []
     for definition in sorted(rule_registry.definitions(), key=lambda rule: rule.evaluation_order):
-        evaluator = _BUILTIN_EVALUATORS.get(definition.rule_id)
+        evaluator = _BUILTIN_EVALUATORS.get((definition.rule_id, definition.rule_version))
         if evaluator is None:
             raise ProjectionInvariantError(
                 f"unsupported built-in correlation rule: {definition.rule_id}"
+                f"/{definition.rule_version}"
             )
         candidate = evaluator(
             graph,

@@ -55,6 +55,15 @@ class EventClass(StrEnum):
     ANALYST_ACTION = "analyst_action"
 
 
+class ObservationOutcome(StrEnum):
+    """What the source tool says came of the activity it reported."""
+
+    ATTEMPTED = "attempted"
+    BLOCKED = "blocked"
+    SUCCEEDED = "succeeded"
+    UNKNOWN = "unknown"
+
+
 class EvidenceType(StrEnum):
     RAW_EVENT = "raw_event"
     CONFIG_SNAPSHOT = "config_snapshot"
@@ -84,6 +93,16 @@ class IncidentState(StrEnum):
     CONFIRMED = "confirmed"
     CONTAINED = "contained"
     CLOSED = "closed"
+
+
+# Direct relationships that state an attack step worked, so they contradict any other outcome.
+SUCCESS_RELATIONSHIP_TYPES = frozenset(
+    {
+        RelationshipType.EXPLOITED,
+        RelationshipType.COMPROMISED,
+        RelationshipType.MOVED_LATERALLY_TO,
+    }
+)
 
 
 class GeoPoint(BaseModel):
@@ -126,6 +145,9 @@ class Observation(BaseModel):
     sensor_id: str = Field(min_length=1, max_length=256)
     event_class: EventClass
     activity: str = Field(min_length=1, max_length=128)
+    # Left out of the serialized form when absent: stored payload hashes and derived ids of
+    # observations without an outcome must stay exactly what they were before it existed.
+    outcome: ObservationOutcome | None = Field(default=None, exclude_if=lambda value: value is None)
     severity: Severity = Severity.INFORMATIONAL
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     subject: EntityRef
@@ -141,6 +163,15 @@ class Observation(BaseModel):
     def validate_direct_relationship(self) -> Observation:
         if self.relationship is not None and self.object is None:
             raise ValueError("a direct relationship requires an object entity")
+        if (
+            self.relationship in SUCCESS_RELATIONSHIP_TYPES
+            and self.outcome is not None
+            and self.outcome != ObservationOutcome.SUCCEEDED
+        ):
+            raise ValueError(
+                f"relationship '{self.relationship}' states success and contradicts "
+                f"outcome '{self.outcome}'"
+            )
         return self
 
 

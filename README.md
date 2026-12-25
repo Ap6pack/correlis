@@ -917,7 +917,7 @@ correlis-admin correlation-projection run \
   --limit 100
 ```
 
-Correlation rulesets are resolved by immutable ruleset name and version. `correlis-sequence/1` contains only `COR-SEQ-001`, `correlis-sequence/2` contains `COR-SEQ-001` followed by `COR-SEQ-002`, and `correlis-sequence/3` adds `COR-SEQ-003` after those rules. The stored correlation configuration is authoritative: the rules and run commands load the configured relationship graph version, resolve the exact stored ruleset identity, and verify the stored ruleset manifest and hash before executing. Stored configurations never automatically upgrade; new rules require a new ruleset version, and operators can register a new correlation projection version with a new relationship graph version for that ruleset. The relationship projection checkpoint must already be caught up through each trigger ingest sequence; correlation does not run, wait for, or repair the relationship projector automatically.
+Correlation rulesets are resolved by immutable ruleset name and version. `correlis-sequence/1` contains only `COR-SEQ-001`, `correlis-sequence/2` contains `COR-SEQ-001` followed by `COR-SEQ-002`, `correlis-sequence/3` adds `COR-SEQ-003` after those rules, and `correlis-sequence/4` runs [outcome-aware versions](#outcome-aware-rules) of all three. The stored correlation configuration is authoritative: the rules and run commands load the configured relationship graph version, resolve the exact stored ruleset identity, and verify the stored ruleset manifest and hash before executing. Stored configurations never automatically upgrade; new rules require a new ruleset version, and operators can register a new correlation projection version with a new relationship graph version for that ruleset. The relationship projection checkpoint must already be caught up through each trigger ingest sequence; correlation does not run, wait for, or repair the relationship projector automatically.
 
 `correlis-sequence/1` executes only `COR-SEQ-001` (`Exploit against known vulnerability`) through the durable correlation projector. It derives deterministic `exploited` relationships from exploit attempts against entities with prior observed `has_vulnerability` support in the configured relationship graph. Historical support is bounded by durable ingest sequence, not event time or aggregate latest relationship state, so future relationship state cannot affect an earlier trigger. `correlis-sequence/2` executes `COR-SEQ-001` and then `COR-SEQ-002` in immutable manifest evaluation order, producing the durable chain from `has_vulnerability`, to deterministic `exploited`, to deterministic `compromised`. `correlis-sequence/3` executes all three rules and derives deterministic `moved_laterally_to` relationships for authentication from a previously compromised source. `COR-SEQ-002` and `COR-SEQ-003` use strict ingest-sequence-bounded relationship lineage, including observed or deterministic support of the required type. New rulesets require separate correlation projection versions and separate relationship projection versions; stored configurations never automatically upgrade. The projector persists deterministic relationship output, trigger observation lineage, aggregate evidence, derivation records, supporting relationship IDs, and trigger/support evidence roles atomically with correlation checkpoint advancement for every candidate returned by the configured immutable ruleset. Correlis has no queue, public correlation API, dynamic rule loading, or AI rule generation; correlation runs as explicit batches or under `correlis-admin worker run`.
 
@@ -933,6 +933,34 @@ The correlation projection handler writes this lineage for every configured dete
 
 The evaluator remains side-effect free. Durable writes occur only when an operator explicitly configures a separate correlation projection and relationship graph for `correlis-sequence/3`. Versions 1 and 2 remain immutable and continue executing exactly their original rules.
 
+### Outcome-aware rules
+
+Observations can carry an optional `outcome`: `attempted`, `blocked`, `succeeded`, or `unknown`.
+`correlis-sequence/4` runs version `2` of the three rules, which derive a relationship only from
+a trigger reported as `succeeded`. An observation without an outcome is treated as an attempt.
+Rulesets 1 to 3 ignore outcomes and are unchanged.
+
+Existing projections never switch by themselves. To adopt ruleset 4, register a new projection
+chain beside the current one; it replays every stored observation:
+
+```bash
+correlis-admin entity-projection register --version 2
+correlis-admin relationship-projection register --version 2
+correlis-admin correlation-projection register \
+  --version 2 --relationship-projection-version 2 --ruleset-version 4
+correlis-admin attack-scene-projection register \
+  --version 2 --entity-projection-version 2 \
+  --relationship-projection-version 2 --correlation-projection-version 2
+correlis-admin worker run --attack-scene-version 1 --attack-scene-version 2
+```
+
+Observations stored without an outcome derive nothing under ruleset 4, so scenes built from them
+appear only in the older version. Have collectors send outcomes before you rely on the new one.
+
+The web app always shows projection version `1`, so scenes in a version `2` chain are readable
+through the operator API only. A new deployment that wants ruleset 4 in the web app should
+register its first chain as version `1` with `--ruleset-version 4`.
+
 ## Attack Scenes
 
 ### Attack Scene projection configuration
@@ -940,8 +968,10 @@ The evaluator remains side-effect free. Durable writes occur only when an operat
 `attack-scene-projection` is a reserved, configured projector. Each version binds exact
 entity, relationship, and correlation projection versions to an immutable built-in
 policy: `correlis-root-chain/2` by default, or `correlis-root-chain/1` with
-`--policy-version 1`. Policy v2 is v1 plus pruning of analyst-disputed relationships (see
-"Disputed relationships leave scenes"); both manifests are pinned by SHA-256. Policy v1 gives a scene the deterministic identity of
+`--policy-version 1`. For `correlis-sequence/4` the default is `correlis-root-chain/3`, which is
+v2 for that ruleset's rule versions; registering a policy that does not recognize the ruleset is
+refused. Policy v2 is v1 plus pruning of analyst-disputed relationships (see
+"Disputed relationships leave scenes"); all manifests are pinned by SHA-256. Policy v1 gives a scene the deterministic identity of
 its deterministic `COR-SEQ-001` `exploited` root. `COR-SEQ-002` compromise and
 `COR-SEQ-003` lateral-movement relationships join rooted scenes only through immutable
 derivation lineage; lineage may place one relationship in several roots without merging
