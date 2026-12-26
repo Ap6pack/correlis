@@ -136,3 +136,5 @@ jobs:
           docker run --rm correlis:ci alembic --help > /dev/null
           docker run --rm correlis:ci python -c "import correlis_api.app"
           docker run --rm correlis:ci test -f /app/web/index.html
+      - name: Rehearse backup, upgrade, rollback, and recovery
+        run: scripts/rehearse_restore.sh correlis:ci

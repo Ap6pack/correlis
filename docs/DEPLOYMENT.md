@@ -163,8 +163,41 @@ deploy/restore.sh deploy/backups/<timestamp>       # verifies checksums, restore
 cc up -d
 ```
 
+The dump is loaded into a separate database that replaces the live one only after it has loaded
+completely. A damaged backup, or a stack that is still running, therefore stops the restore
+before any record changes. Allow free disk space for a second copy of the database. Evidence
+files are only ever added: files uploaded after the backup stay on the volume, unreachable until
+a collector sends the same content again.
+
 Restored collector and operator tokens keep working only if `credential_pepper` is the same.
 Test a restore regularly: a backup you have never restored is a hope, not a backup.
+
+### Rehearsal
+
+`scripts/rehearse_restore.sh <old-image> [new-image]` runs the commands on this page against a
+throwaway stack with its own secrets and volumes, on a host where ports 80 and 443 are free. It
+loads observations, evidence, and an analyst decision through Caddy, then:
+
+1. backs up, upgrades to the new image, and adds more data;
+2. checks that a restore is refused, with the data untouched, while the API is running, when a
+   checksum does not match, and when the dump is damaged;
+3. rolls back to the old image from the backup, then upgrades again;
+4. deletes every volume, restores, and upgrades.
+
+After each restore it compares every table row and evidence file with the state before the
+upgrade, and checks that existing tokens, the scene, and evidence downloads still work. Without a
+new image it stands in for the next release by adding a migration to the old one. CI runs that
+form on every change.
+
+Recorded runs, 2026-12-25, on one Linux host with Docker 29.10 and PostgreSQL 16:
+
+| From | To | Result |
+| --- | --- | --- |
+| `c8899ab` | `da14283` (observation outcomes, no migration) | Passed: 38 tables and 7 evidence files identical after rollback and after losing the host |
+| `da14283` | `da14283` plus a migration | Failed with the earlier `restore.sh`, which left a partly restored database; passed after the fix |
+
+These use a small data set and one host. They do not measure restore time for a large database
+or cover moving to a second machine.
 
 ## Upgrades
 

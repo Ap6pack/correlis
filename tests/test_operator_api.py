@@ -205,7 +205,7 @@ def _guard_roles(dependant: Dependant, extra_dependencies=()) -> set[OperatorRol
 def _walk_routes(routes, inherited=()):
     """Yield (path, dependant, include-level dependencies) for every API route.
 
-    FastAPI 0.165 wraps included routers in lazy ``_IncludedRouter`` objects whose
+    FastAPI 0.165 and later wrap included routers in lazy ``_IncludedRouter`` objects whose
     routes are not in ``app.routes``. ``_tenant_route_guards`` cross-checks this
     walk against the public OpenAPI schema so internal changes cannot make the
     guard test pass without checking anything.
@@ -220,7 +220,8 @@ def _walk_routes(routes, inherited=()):
                 if hasattr(candidate, "effective_candidates"):
                     yield from _walk_routes([candidate], deps)
                 elif isinstance(candidate.original_route, APIRoute):
-                    yield candidate.path, candidate.original_route.dependant, deps
+                    original = candidate.original_route
+                    yield route.include_context.path_for(original), original.dependant, deps
 
 
 def _tenant_route_guards(app: FastAPI) -> dict[str, set[OperatorRole]]:
