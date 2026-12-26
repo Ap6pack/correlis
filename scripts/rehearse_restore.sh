@@ -21,6 +21,8 @@ unset CORRELIS_ENV_FILE CORRELIS_IMAGE
 cc() { docker compose -f "$work/deploy/compose.production.yaml" --env-file "$work/deploy/production.env" "$@"; }
 admin() { cc exec -T api correlis-admin "$@"; }
 client() { python3 "$root/scripts/rehearse_client.py" "$@"; }
+# Hide a command's output unless it fails; then show all of it.
+quiet() { "$@" > "$work/quiet.log" 2>&1 || { cat "$work/quiet.log" >&2; return 1; }; }
 step() { printf '\n[%3ss] %s\n' "$SECONDS" "$*"; }
 # `down -v` can leave the unused anonymous volumes the image declares, so remove those too.
 destroy() {
@@ -34,6 +36,7 @@ cleanup() {
     if [ "$status" -ne 0 ]; then
         echo "REHEARSAL FAILED" >&2
         cc ps -a >&2 || true
+        ss -Hanp '( sport = :80 or sport = :443 )' >&2 || true
         cc logs --no-color --tail 30 migrate api worker >&2 || true
     fi
     destroy || true
@@ -46,7 +49,7 @@ trap cleanup EXIT
 use_image() { sed -i "s#^CORRELIS_IMAGE=.*#CORRELIS_IMAGE=$1#" "$work/deploy/production.env"; }
 
 start() {
-    cc up -d --quiet-pull 2>/dev/null || { cc up -d; return 1; }
+    quiet cc up -d --quiet-pull
     for _ in $(seq 60); do
         if cc exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$work/ca.crt" 2>/dev/null &&
             curl -fsS --noproxy '*' --cacert "$work/ca.crt" https://localhost/health/ready >/dev/null 2>&1; then
@@ -67,7 +70,8 @@ SELECT format(
 FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
 \gexec
 SQL
-    cc run --rm --no-deps -T --entrypoint sh api -c 'cd /var/lib/correlis/evidence && find . -type f -exec sha256sum {} + | sort -k2' >> "$1" 2>/dev/null
+    cc run --rm --no-deps -T --entrypoint sh api -c 'cd /var/lib/correlis/evidence && find . -type f -exec sha256sum {} + | sort -k2' >> "$1" 2> "$work/run.log" ||
+        { cat "$work/run.log" >&2; return 1; }
 }
 
 # Every table must match exactly and every earlier evidence file must be intact. Restoring only
@@ -81,7 +85,7 @@ same() {
 
 rollback() {
     use_image "$1"
-    cc stop api worker caddy 2>/dev/null
+    quiet cc stop api worker caddy
     "$work/deploy/restore.sh" "$work/backup"
     start
 }
@@ -167,13 +171,13 @@ client verify
 client send -after-upgrade
 
 step "a restore that cannot succeed leaves the data alone"
-cc stop worker 2>/dev/null  # it would still be projecting; the API alone keeps the database in use
+quiet cc stop worker  # it would still be projecting; the API alone keeps the database in use
 refuses "API still running" "$work/backup"
 cp -r "$work/backup" "$work/broken"
 truncate -s -2000 "$work/broken/database.dump"
 refuses "checksum mismatch" "$work/broken"
 (cd "$work/broken" && sha256sum database.dump evidence.tar > SHA256SUMS)
-cc stop api worker caddy 2>/dev/null
+quiet cc stop api worker caddy
 refuses "damaged dump" "$work/broken"
 
 step "roll back to $old from the backup"
