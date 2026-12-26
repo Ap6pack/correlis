@@ -95,9 +95,10 @@ services:
       CORRELIS_DOMAIN: ${CORRELIS_DOMAIN:?set CORRELIS_DOMAIN in deploy/production.env}
       CORRELIS_TLS: ${CORRELIS_TLS:?set CORRELIS_TLS (an ACME e-mail address, or internal)}
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      # Override only to run a second stack on one host, as scripts/rehearse_restore.sh does.
+      - "${CORRELIS_HTTP_PORT:-80}:80"
+      - "${CORRELIS_HTTPS_PORT:-443}:443"
+      - "${CORRELIS_HTTPS_PORT:-443}:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
