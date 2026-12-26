@@ -22,6 +22,7 @@ TENANT = "acme"
 SOURCE = "rehearsal"
 SCENES = f"/api/v1/tenants/{TENANT}/attack-scene-projections/1/scenes"
 
+BASE = "https://localhost:" + os.environ.get("REHEARSE_PORT", "443")
 context = ssl.create_default_context(cafile=os.environ["REHEARSE_CA"])
 opener = urllib.request.build_opener(
     urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context)
@@ -29,7 +30,7 @@ opener = urllib.request.build_opener(
 
 
 def call(method: str, path: str, role: str, body: bytes | None = None) -> tuple[int, bytes]:
-    request = urllib.request.Request("https://localhost" + path, data=body, method=method)
+    request = urllib.request.Request(BASE + path, data=body, method=method)
     request.add_header("Authorization", "Bearer " + os.environ[f"REHEARSE_{role}_TOKEN"])
     request.add_header("Content-Type", "application/json")
     try:

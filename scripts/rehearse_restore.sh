@@ -7,8 +7,10 @@
 # that adds a table referencing existing rows, which is what makes a rollback hard.
 #
 # Runs deploy/compose.production.yaml with its own project name, secrets, and volumes in a
-# temporary directory, so an existing deployment's data and secrets are never touched. It does
-# need ports 80 and 443. Everything it creates is removed at the end.
+# temporary directory, so an existing deployment's data and secrets are never touched. Caddy is
+# published on two free ports picked at start, so it runs beside anything already listening on
+# 80 or 443 (CI runners can have a service on 127.0.0.2:443). Everything it creates is removed
+# at the end.
 set -euo pipefail
 
 old="${1:?usage: scripts/rehearse_restore.sh <old-image> [new-image]}"
@@ -17,6 +19,12 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 export COMPOSE_PROJECT_NAME="correlis-rehearsal-$$"
 unset CORRELIS_ENV_FILE CORRELIS_IMAGE
+# Two ports that are free on every address, for Caddy's HTTP and HTTPS listeners.
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])'; }
+CORRELIS_HTTP_PORT="$(free_port)"
+CORRELIS_HTTPS_PORT="$(free_port)"
+while [ "$CORRELIS_HTTPS_PORT" = "$CORRELIS_HTTP_PORT" ]; do CORRELIS_HTTPS_PORT="$(free_port)"; done
+export CORRELIS_HTTP_PORT CORRELIS_HTTPS_PORT REHEARSE_PORT="$CORRELIS_HTTPS_PORT"
 
 cc() { docker compose -f "$work/deploy/compose.production.yaml" --env-file "$work/deploy/production.env" "$@"; }
 admin() { cc exec -T api correlis-admin "$@"; }
@@ -36,7 +44,7 @@ cleanup() {
     if [ "$status" -ne 0 ]; then
         echo "REHEARSAL FAILED" >&2
         cc ps -a >&2 || true
-        ss -Hanp '( sport = :80 or sport = :443 )' >&2 || true
+        ss -Hanp "( sport = :$CORRELIS_HTTP_PORT or sport = :$CORRELIS_HTTPS_PORT )" >&2 || true
         cc logs --no-color --tail 30 migrate api worker >&2 || true
     fi
     destroy || true
@@ -52,7 +60,7 @@ start() {
     quiet cc up -d --quiet-pull
     for _ in $(seq 60); do
         if cc exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > "$work/ca.crt" 2>/dev/null &&
-            curl -fsS --noproxy '*' --cacert "$work/ca.crt" https://localhost/health/ready >/dev/null 2>&1; then
+            curl -fsS --noproxy '*' --cacert "$work/ca.crt" "https://localhost:$CORRELIS_HTTPS_PORT/health/ready" >/dev/null 2>&1; then
             return
         fi
         sleep 1

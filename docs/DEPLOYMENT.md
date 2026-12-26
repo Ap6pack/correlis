@@ -175,7 +175,8 @@ Test a restore regularly: a backup you have never restored is a hope, not a back
 ### Rehearsal
 
 `scripts/rehearse_restore.sh <old-image> [new-image]` runs the commands on this page against a
-throwaway stack with its own secrets and volumes, on a host where ports 80 and 443 are free. It
+throwaway stack with its own secrets and volumes, published on two free ports it picks, so it can
+run beside an existing deployment. It
 loads observations, evidence, and an analyst decision through Caddy, then:
 
 1. backs up, upgrades to the new image, and adds more data;
